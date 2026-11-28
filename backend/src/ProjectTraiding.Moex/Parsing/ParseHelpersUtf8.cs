@@ -288,97 +288,156 @@ namespace ProjectTraiding.Moex.Parsing
             return reader.GetString();
         }
 
-        internal static DateOnly? ReadDate(
-            ref Utf8JsonReader reader,
-            out string? raw,
-            out string? error)
+        private static bool TryCopyShortString(
+    scoped ref Utf8JsonReader reader,
+    scoped Span<char> buffer,
+    out int length)
+{
+    long encodedLength = reader.HasValueSequence
+        ? reader.ValueSequence.Length
+        : reader.ValueSpan.Length;
+
+    if (encodedLength > buffer.Length)
+    {
+        length = 0;
+        return false;
+    }
+
+    length = reader.CopyString(buffer);
+    return true;
+}
+
+internal static DateOnly? ReadDate(
+    ref Utf8JsonReader reader,
+    out string? raw,
+    out string? error)
+{
+    raw = null;
+    error = null;
+
+    if (reader.TokenType == JsonTokenType.Null)
+        return null;
+
+    if (reader.TokenType != JsonTokenType.String)
+    {
+        error = "Ожидалась дата в формате yyyy-MM-dd.";
+        return null;
+    }
+
+    Span<char> buffer = stackalloc char[StackStringCheckLimit];
+
+    if (TryCopyShortString(ref reader, buffer, out int length))
+    {
+        if (length == 10 &&
+            DateOnly.TryParseExact(
+                buffer[..length],
+                "yyyy-MM-dd",
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None,
+                out DateOnly value))
         {
-            raw = null;
-            error = null;
-
-            if (reader.TokenType == JsonTokenType.Null)
-                return null;
-
-            if (reader.TokenType != JsonTokenType.String)
-            {
-                error = "Ожидалась дата в формате yyyy-MM-dd.";
-                return null;
-            }
-
-            string? text = reader.GetString();
-            if (text is not null && text.Length == 10 &&
-                DateOnly.TryParseExact(
-                    text, "yyyy-MM-dd", CultureInfo.InvariantCulture,
-                    DateTimeStyles.None, out DateOnly value))
-                return value;
-
-            raw = text;
-            error = "Некорректная дата; ожидался формат yyyy-MM-dd.";
-            return null;
+            return value;
         }
 
-        internal static TimeOnly? ReadTime(
-            ref Utf8JsonReader reader,
-            out string? raw,
-            out string? error)
+        raw = buffer[..length].ToString();
+    }
+    else
+    {
+        raw = reader.GetString();
+    }
+
+    error = "Некорректная дата; ожидался формат yyyy-MM-dd.";
+    return null;
+}
+
+internal static TimeOnly? ReadTime(
+    ref Utf8JsonReader reader,
+    out string? raw,
+    out string? error)
+{
+    raw = null;
+    error = null;
+
+    if (reader.TokenType == JsonTokenType.Null)
+        return null;
+
+    if (reader.TokenType != JsonTokenType.String)
+    {
+        error = "Ожидалось время в формате HH:mm:ss.";
+        return null;
+    }
+
+    Span<char> buffer = stackalloc char[StackStringCheckLimit];
+
+    if (TryCopyShortString(ref reader, buffer, out int length))
+    {
+        if (length == 8 &&
+            TimeOnly.TryParseExact(
+                buffer[..length],
+                "HH:mm:ss",
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None,
+                out TimeOnly value))
         {
-            raw = null;
-            error = null;
-
-            if (reader.TokenType == JsonTokenType.Null)
-                return null;
-
-            if (reader.TokenType != JsonTokenType.String)
-            {
-                error = "Ожидалось время в формате HH:mm:ss.";
-                return null;
-            }
-
-            string? text = reader.GetString();
-            if (text is not null && text.Length == 8 &&
-                TimeOnly.TryParseExact(
-                    text, "HH:mm:ss", CultureInfo.InvariantCulture,
-                    DateTimeStyles.None, out TimeOnly value))
-                return value;
-
-            raw = text;
-            error = "Некорректное время; ожидался формат HH:mm:ss.";
-            return null;
+            return value;
         }
 
-        internal static DateTime? ReadDateTime(
-            ref Utf8JsonReader reader,
-            out bool wasNull,
-            out string? error)
-        {
-            wasNull = reader.TokenType == JsonTokenType.Null;
-            error = null;
+        raw = buffer[..length].ToString();
+    }
+    else
+    {
+        raw = reader.GetString();
+    }
 
-            if (wasNull)
-                return null;
+    error = "Некорректное время; ожидался формат HH:mm:ss.";
+    return null;
+}
 
-            if (reader.TokenType != JsonTokenType.String)
-            {
-                error = "Ожидался момент yyyy-MM-dd HH:mm:ss.";
-                return null;
-            }
+internal static DateTime? ReadDateTime(
+    ref Utf8JsonReader reader,
+    out bool wasNull,
+    out string? error)
+{
+    wasNull = reader.TokenType == JsonTokenType.Null;
+    error = null;
 
-            string? text = reader.GetString();
-            if (text == "")
-                return null;  // Не JSON null: wasNull остаётся false.
+    if (wasNull)
+        return null;
 
-            if (text is not null && text.Length == 19 &&
-                DateTime.TryParseExact(
-                    text, "yyyy-MM-dd HH:mm:ss",
-                    CultureInfo.InvariantCulture, DateTimeStyles.None,
-                    out DateTime parsed))
-            {
-                return DateTime.SpecifyKind(parsed, DateTimeKind.Unspecified);
-            }
+    if (reader.TokenType != JsonTokenType.String)
+    {
+        error = "Ожидался момент yyyy-MM-dd HH:mm:ss.";
+        return null;
+    }
 
-            error = "Некорректный момент; ожидался yyyy-MM-dd HH:mm:ss.";
+    Span<char> buffer = stackalloc char[StackStringCheckLimit];
+
+    if (TryCopyShortString(ref reader, buffer, out int length))
+    {
+        if (length == 0)
             return null;
+
+        if (length == 19 &&
+            DateTime.TryParseExact(
+                buffer[..length],
+                "yyyy-MM-dd HH:mm:ss",
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None,
+                out DateTime parsed))
+        {
+            return DateTime.SpecifyKind(
+                parsed, DateTimeKind.Unspecified);
         }
+    }
+    else
+    {
+        // Сохраняем проверку декодирования длинного токена.
+        _ = reader.GetString();
+    }
+
+    error = "Некорректный момент; ожидался yyyy-MM-dd HH:mm:ss.";
+    return null;
+}
 
         internal static ulong? ReadSystime(
             ref Utf8JsonReader reader, out string? error)
