@@ -106,15 +106,11 @@ internal sealed class MoexCertificateTrust : IDisposable
         HashSet<string> actualHashes = new(StringComparer.OrdinalIgnoreCase);
         foreach (string file in Directory.GetFiles(directory, "*.cer"))
         {
-            byte[] bytes = File.ReadAllBytes(file);
-            X509Certificate2 certificate = bytes.AsSpan().StartsWith("-----BEGIN"u8)
-                ? X509Certificate2.CreateFromPem(File.ReadAllText(file))
-                : X509CertificateLoader.LoadCertificate(bytes);
+            X509Certificate2 certificate = X509CertificateLoader.LoadCertificateFromFile(file);
 
             try
             {
-                string hash = Convert.ToHexString(
-                    certificate.GetCertHash(HashAlgorithmName.SHA256));
+                string hash = certificate.GetCertHashString(HashAlgorithmName.SHA256);
                 if (!actualHashes.Add(hash))
                 {
                     throw new InvalidOperationException(
@@ -147,28 +143,16 @@ internal sealed class MoexCertificateTrust : IDisposable
         X509ChainPolicy policy,
         MoexRevocationPolicy mode)
     {
-        switch (mode)
+        policy.RevocationMode = mode switch
         {
-            case MoexRevocationPolicy.Off:
-                policy.RevocationMode = X509RevocationMode.NoCheck;
-                policy.VerificationFlags = X509VerificationFlags.NoFlag;
-                break;
-
-            case MoexRevocationPolicy.SoftFail:
-                policy.RevocationMode = X509RevocationMode.Online;
-                policy.VerificationFlags = X509VerificationFlags.IgnoreEndRevocationUnknown
-                    | X509VerificationFlags.IgnoreCertificateAuthorityRevocationUnknown;
-                break;
-
-            case MoexRevocationPolicy.Strict:
-                policy.RevocationMode = X509RevocationMode.Online;
-                policy.VerificationFlags = X509VerificationFlags.NoFlag;
-                break;
-
-            default:
-                throw new InvalidOperationException(
-                    $"Неизвестный режим проверки отзыва: {mode}.");
-        }
+            MoexRevocationPolicy.Off => X509RevocationMode.NoCheck,
+            MoexRevocationPolicy.SoftFail or MoexRevocationPolicy.Strict => X509RevocationMode.Online,
+            _ => throw new InvalidOperationException($"Неизвестный режим проверки отзыва: {mode}."),
+        };
+        policy.VerificationFlags = mode == MoexRevocationPolicy.SoftFail
+            ? X509VerificationFlags.IgnoreEndRevocationUnknown
+                | X509VerificationFlags.IgnoreCertificateAuthorityRevocationUnknown
+            : X509VerificationFlags.NoFlag;
     }
 
     private static void DisposeCertificates(X509Certificate2Collection certificates)

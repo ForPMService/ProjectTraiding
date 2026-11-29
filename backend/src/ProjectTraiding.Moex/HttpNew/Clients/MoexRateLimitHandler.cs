@@ -66,16 +66,7 @@ internal sealed class MoexRateLimitHandler : DelegatingHandler
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
                 TimeSpan waitTime = Stopwatch.GetElapsedTime(waitStart);
-                MoexMetrics.RateLimitRejected.Add(
-                    1,
-                    new KeyValuePair<string, object?>(MoexTelemetryAttributes.Source, _source),
-                    new KeyValuePair<string, object?>("reason", "acquire_timeout"));
-                MoexLogMessages.RateLimitRejected(
-                    _logger, _source, endpoint, "acquire_timeout", waitTime.TotalMilliseconds);
-                throw new MoexRateLimitRejectedException(
-                    endpoint,
-                    reason: "acquire_timeout",
-                    waitTime: waitTime);
+                throw Reject(endpoint, "acquire_timeout", waitTime);
             }
         }
 
@@ -83,16 +74,7 @@ internal sealed class MoexRateLimitHandler : DelegatingHandler
         double waitMs = Stopwatch.GetElapsedTime(waitStart).TotalMilliseconds;
         if (!acquired)
         {
-            MoexMetrics.RateLimitRejected.Add(
-                1,
-                new KeyValuePair<string, object?>(MoexTelemetryAttributes.Source, _source),
-                new KeyValuePair<string, object?>("reason", "queue_full"));
-            MoexLogMessages.RateLimitRejected(
-                _logger, _source, endpoint, "queue_full", 0);
-            throw new MoexRateLimitRejectedException(
-                endpoint,
-                reason: "queue_full",
-                waitTime: null);
+            throw Reject(endpoint, "queue_full", null);
         }
 
         MoexLogMessages.RateLimitAcquired(_logger, endpoint, waitMs);
@@ -109,5 +91,17 @@ internal sealed class MoexRateLimitHandler : DelegatingHandler
         }
 
         return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+    }
+
+    private MoexRateLimitRejectedException Reject(
+        string endpoint, string reason, TimeSpan? waitTime)
+    {
+        MoexMetrics.RateLimitRejected.Add(
+            1,
+            new KeyValuePair<string, object?>(MoexTelemetryAttributes.Source, _source),
+            new KeyValuePair<string, object?>("reason", reason));
+        MoexLogMessages.RateLimitRejected(
+            _logger, _source, endpoint, reason, waitTime?.TotalMilliseconds ?? 0);
+        return new MoexRateLimitRejectedException(endpoint, reason, waitTime);
     }
 }
