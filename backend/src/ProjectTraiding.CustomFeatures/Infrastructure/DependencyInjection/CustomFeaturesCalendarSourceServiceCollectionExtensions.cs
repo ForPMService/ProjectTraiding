@@ -65,12 +65,14 @@ public static class CustomFeaturesCalendarSourceServiceCollectionExtensions
         (X509Certificate2Collection Roots, X509Certificate2Collection Intermediates)? nucTrust)
         where TClient : class
     {
-        IHttpClientBuilder builder = services.AddHttpClient<TClient>(client =>
+        IHttpClientBuilder builder = services.AddHttpClient<TClient>((sp, client) =>
         {
+            CalendarSourceOptions sourceOptions = sp
+                .GetRequiredService<IOptions<CalendarSourceOptions>>().Value;
             MoexHttpClientRegistration.ConfigureEndpoint(
                 client,
-                isApim ? options.ApimBaseUrl : options.IssBaseUrl,
-                isApim ? options.AlgKey : null);
+                isApim ? sourceOptions.ApimBaseUrl : sourceOptions.IssBaseUrl,
+                isApim ? sourceOptions.AlgKey : null);
         }).ConfigurePrimaryHttpMessageHandler(sp =>
         {
             CalendarSourceOptions sourceOptions = sp

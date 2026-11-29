@@ -53,55 +53,49 @@ public sealed class CalendarHttpTransport
                 checkStatus,
                 cancellationToken).ConfigureAwait(false);
         }
-        catch (MoexTimeoutException exception)
+        catch (MoexHttpException exception)
         {
-            CalendarTimeoutException timeoutException =
-                exception.StatusCode == (int)HttpStatusCode.RequestTimeout
-                    ? new CalendarTimeoutException(method)
-                    : new CalendarTimeoutException(
-                        exception.Message,
+            CalendarHttpException calendarException;
+            switch (exception)
+            {
+                case MoexTimeoutException timeout:
+                    calendarException = timeout.StatusCode ==
+                        (int)HttpStatusCode.RequestTimeout
+                            ? new CalendarTimeoutException(method)
+                            : new CalendarTimeoutException(
+                                timeout.Message,
+                                method,
+                                timeout.TimeoutSource,
+                                timeout.InnerException);
+                    break;
+
+                case MoexHttpStatusException status:
+                    calendarException = new CalendarHttpStatusException(
                         method,
-                        exception.TimeoutSource,
-                        exception.InnerException);
+                        status.StatusCode ?? throw new InvalidOperationException(
+                            "MOEX status exception has no status code."),
+                        status.ErrorCategory);
+                    break;
 
-            if (checkStatus && exception.TimeoutSource != "body_read")
+                default:
+                    throw;
+            }
+
+            if (checkStatus &&
+                exception is not MoexTimeoutException { TimeoutSource: "body_read" })
             {
                 CalendarHttpLogMessages.RequestFailed(
                     _logger,
-                    timeoutException,
+                    calendarException,
                     _logSource,
                     method,
-                    timeoutException.ErrorCategory,
-                    (HttpStatusCode?)timeoutException.StatusCode,
-                    timeoutException.TimeoutSource,
-                    timeoutException.Message);
+                    calendarException.ErrorCategory,
+                    (HttpStatusCode?)calendarException.StatusCode,
+                    (calendarException as CalendarTimeoutException)?.TimeoutSource,
+                    calendarException.Message);
             }
 
-            throw timeoutException;
-        }
-        catch (MoexHttpStatusException exception)
-        {
-            int statusCode = exception.StatusCode
-                ?? throw new InvalidOperationException("MOEX status exception has no status code.");
-            CalendarHttpStatusException statusException = new(
-                method,
-                statusCode,
-                exception.ErrorCategory);
-
-            if (checkStatus)
-            {
-                CalendarHttpLogMessages.RequestFailed(
-                    _logger,
-                    statusException,
-                    _logSource,
-                    method,
-                    statusException.ErrorCategory,
-                    (HttpStatusCode?)statusException.StatusCode,
-                    null,
-                    statusException.Message);
-            }
-
-            throw statusException;
+            throw calendarException;
         }
     }
 }

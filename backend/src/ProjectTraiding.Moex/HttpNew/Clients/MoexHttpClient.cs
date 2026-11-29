@@ -212,17 +212,11 @@ public sealed class MoexHttpClient
                 nameof(method));
         }
 
-        string requestTarget = relativeMethod;
-        if (queryParams is { Count: > 0 })
-        {
-            foreach (KeyValuePair<string, string> parameter in queryParams)
-            {
-                requestTarget = QueryHelpers.AddQueryString(
-                    requestTarget,
-                    parameter.Key,
-                    parameter.Value);
-            }
-        }
+        string requestTarget = queryParams is { Count: > 0 }
+            ? QueryHelpers.AddQueryString(
+                relativeMethod,
+                (IDictionary<string, string?>)queryParams)
+            : relativeMethod;
 
         if (!Uri.TryCreate(baseAddress, requestTarget, out Uri? requestUri)
             || requestUri is null
