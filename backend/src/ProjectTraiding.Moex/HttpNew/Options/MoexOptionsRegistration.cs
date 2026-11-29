@@ -1,11 +1,14 @@
-using System.Globalization;
 using Microsoft.Extensions.Options;
-using ProjectTraiding.Moex.Options;
 
 namespace ProjectTraiding.Moex.HttpNew.Options;
 
 public static class MoexOptionsRegistration
 {
+    /// <summary>
+    /// Регистрирует настройки нового HTTP-контура без подключения его рабочих сервисов.
+    /// Значения действуют до перезапуска приложения; после подключения регистрации
+    /// обязательные настройки и их согласованность проверяются при запуске.
+    /// </summary>
     public static IServiceCollection AddMoexHttpNewOptions(
         this IServiceCollection services,
         IConfiguration configuration)
@@ -24,22 +27,21 @@ public static class MoexOptionsRegistration
             .Configure(options =>
             {
                 CheckHttpKeys(http);
-                CheckEndpointKeys(endpoints);
-                try
+                CheckScalarChildren(endpoints);
+
+                foreach (IConfigurationSection child in endpoints.GetChildren())
                 {
-                    endpoints.Bind(options, binder => binder.ErrorOnUnknownConfiguration = true);
+                    if (child.Key.Equals(nameof(MoexHttpEndpointsOptions.AlgKey), StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException($"{child.Path} is not allowed; use Moex:AlgKey.");
                 }
-                catch (InvalidOperationException)
-                {
-                    throw new InvalidOperationException("Moex:Http:Endpoints contains an invalid or unknown setting.");
-                }
+
+                endpoints.Bind(options, binder => binder.ErrorOnUnknownConfiguration = true);
                 options.AlgKey = configuration["Moex:AlgKey"] ?? string.Empty;
             })
             .Validate(options => endpoints["IssBaseUrl"] is not null, "Moex:Http:Endpoints:IssBaseUrl is required.")
             .Validate(options => endpoints["ApimBaseUrl"] is not null, "Moex:Http:Endpoints:ApimBaseUrl is required.")
             .Validate(options => endpoints["CertificatesDirectory"] is not null, "Moex:Http:Endpoints:CertificatesDirectory is required.")
             .Validate(options => endpoints["CertificateRevocationPolicy"] is not null, "Moex:Http:Endpoints:CertificateRevocationPolicy is required.")
-            .Validate(options => endpoints["AlgKey"] is null, "Moex:Http:Endpoints:AlgKey is not allowed; use Moex:AlgKey.")
             .Validate(options => IsHttps(options.IssBaseUrl), "Moex:Http:Endpoints:IssBaseUrl must be an absolute HTTPS URL.")
             .Validate(options => IsHttps(options.ApimBaseUrl), "Moex:Http:Endpoints:ApimBaseUrl must be an absolute HTTPS URL.")
             .Validate(options => !string.IsNullOrWhiteSpace(options.CertificatesDirectory), "Moex:Http:Endpoints:CertificatesDirectory must not be empty.")
@@ -49,15 +51,8 @@ public static class MoexOptionsRegistration
         services.AddOptions<MoexHttpLimitsOptions>()
             .Configure(options =>
             {
-                CheckLimitKeys(limits);
-                try
-                {
-                    limits.Bind(options, binder => binder.ErrorOnUnknownConfiguration = true);
-                }
-                catch (InvalidOperationException)
-                {
-                    throw new InvalidOperationException("Moex:Http:Limits contains an invalid or unknown setting.");
-                }
+                CheckScalarChildren(limits);
+                limits.Bind(options, binder => binder.ErrorOnUnknownConfiguration = true);
             })
             .Validate(options => limits["MaxRequestsPerSecond"] is not null, "Moex:Http:Limits:MaxRequestsPerSecond is required.")
             .Validate(options => limits["RateLimitQueueLimit"] is not null, "Moex:Http:Limits:RateLimitQueueLimit is required.")
@@ -68,15 +63,8 @@ public static class MoexOptionsRegistration
         services.AddOptions<MoexLoadingOptions>()
             .Configure(options =>
             {
-                CheckLoadingKeys(loading);
-                try
-                {
-                    loading.Bind(options, binder => binder.ErrorOnUnknownConfiguration = true);
-                }
-                catch (InvalidOperationException)
-                {
-                    throw new InvalidOperationException("Moex:Loading contains an invalid or unknown setting.");
-                }
+                CheckScalarChildren(loading);
+                loading.Bind(options, binder => binder.ErrorOnUnknownConfiguration = true);
             })
             .Validate(options => loading["MaxPagesPerLoad"] is not null, "Moex:Loading:MaxPagesPerLoad is required.")
             .Validate(options => loading["TaskQueuePollInterval"] is not null, "Moex:Loading:TaskQueuePollInterval is required.")
@@ -87,15 +75,8 @@ public static class MoexOptionsRegistration
         services.AddOptions<MoexHistoryOptions>()
             .Configure(options =>
             {
-                CheckHistoryKeys(history);
-                try
-                {
-                    history.Bind(options, binder => binder.ErrorOnUnknownConfiguration = true);
-                }
-                catch (InvalidOperationException)
-                {
-                    throw new InvalidOperationException("Moex:History contains an invalid or unknown setting.");
-                }
+                CheckScalarChildren(history);
+                history.Bind(options, binder => binder.ErrorOnUnknownConfiguration = true);
             })
             .Validate(options => history["LoadWorkerConcurrency"] is not null, "Moex:History:LoadWorkerConcurrency is required.")
             .Validate(options => options.LoadWorkerConcurrency > 0, "Moex:History:LoadWorkerConcurrency must be positive.")
@@ -110,13 +91,7 @@ public static class MoexOptionsRegistration
             .Configure(options =>
             {
                 CheckRealtimeKeys(realtime, series, seriesNames);
-                string? enabled = realtime["Enabled"];
-                if (enabled is not null)
-                {
-                    if (!bool.TryParse(enabled, out bool parsed))
-                        throw new InvalidOperationException("Moex:Realtime:Enabled must be a boolean.");
-                    options.Enabled = parsed;
-                }
+                options.Enabled = realtime.GetValue<bool>(nameof(MoexRealtimeOptions.Enabled));
             })
             .Validate(options => realtime["Enabled"] is not null, "Moex:Realtime:Enabled is required.")
             .ValidateOnStart();
@@ -128,17 +103,10 @@ public static class MoexOptionsRegistration
             services.AddOptions<MoexHttpProfileOptions>(profile)
                 .Configure(options =>
                 {
-                    CheckProfileKeys(httpDefaults, profile);
-                    CheckProfileKeys(profileSection, profile);
-                    try
-                    {
-                        httpDefaults.Bind(options, binder => binder.ErrorOnUnknownConfiguration = true);
-                        profileSection.Bind(options, binder => binder.ErrorOnUnknownConfiguration = true);
-                    }
-                    catch (InvalidOperationException)
-                    {
-                        throw new InvalidOperationException($"Moex:Http:{profile} or Moex:Http:Defaults contains an invalid or unknown setting.");
-                    }
+                    CheckScalarChildren(httpDefaults);
+                    CheckScalarChildren(profileSection);
+                    httpDefaults.Bind(options, binder => binder.ErrorOnUnknownConfiguration = true);
+                    profileSection.Bind(options, binder => binder.ErrorOnUnknownConfiguration = true);
                 })
                 .Validate(options => httpDefaults["MaxConnectionsPerServer"] is not null, $"Moex:Http:Defaults:MaxConnectionsPerServer is required for {profile}.")
                 .Validate(options => httpDefaults["RateLimitAcquireTimeout"] is not null, $"Moex:Http:Defaults:RateLimitAcquireTimeout is required for {profile}.")
@@ -167,17 +135,10 @@ public static class MoexOptionsRegistration
             services.AddOptions<MoexRealtimeSeriesOptions>(seriesName)
                 .Configure(options =>
                 {
-                    CheckSeriesKeys(seriesDefaults, seriesName);
-                    CheckSeriesKeys(seriesSection, seriesName);
-                    try
-                    {
-                        seriesDefaults.Bind(options, binder => binder.ErrorOnUnknownConfiguration = true);
-                        seriesSection.Bind(options, binder => binder.ErrorOnUnknownConfiguration = true);
-                    }
-                    catch (InvalidOperationException)
-                    {
-                        throw new InvalidOperationException($"Moex:Realtime:Series:{seriesName} or Moex:Realtime:Defaults contains an invalid or unknown setting.");
-                    }
+                    CheckScalarChildren(seriesDefaults);
+                    CheckScalarChildren(seriesSection);
+                    seriesDefaults.Bind(options, binder => binder.ErrorOnUnknownConfiguration = true);
+                    seriesSection.Bind(options, binder => binder.ErrorOnUnknownConfiguration = true);
                 })
                 .Validate(options => seriesSection.Exists(), $"Moex:Realtime:Series:{seriesName} is required.")
                 .Validate(options => seriesDefaults["PublicationDelay"] is not null, $"Moex:Realtime:Defaults:PublicationDelay is required for {seriesName}.")
@@ -211,27 +172,6 @@ public static class MoexOptionsRegistration
         return Uri.TryCreate(value, UriKind.Absolute, out Uri? uri) && uri.Scheme == Uri.UriSchemeHttps;
     }
 
-    private static void CheckEndpointKeys(IConfigurationSection section)
-    {
-        foreach (IConfigurationSection child in section.GetChildren())
-        {
-            CheckLeaf(child, "Endpoints");
-            switch (child.Key.ToUpperInvariant())
-            {
-                case "ISSBASEURL":
-                case "APIMBASEURL":
-                case "CERTIFICATESDIRECTORY":
-                    break;
-                case "CERTIFICATEREVOCATIONPOLICY":
-                    if (child.Value is string value && !Enum.TryParse<MoexRevocationPolicy>(value, true, out _))
-                        throw new InvalidOperationException($"{child.Path} must be a revocation policy.");
-                    break;
-                default:
-                    throw new InvalidOperationException($"{child.Path} is not an allowed setting.");
-            }
-        }
-    }
-
     private static void CheckHttpKeys(IConfigurationSection section)
     {
         foreach (IConfigurationSection child in section.GetChildren())
@@ -246,110 +186,15 @@ public static class MoexOptionsRegistration
         }
     }
 
-    private static void CheckLimitKeys(IConfigurationSection section)
-    {
-        foreach (IConfigurationSection child in section.GetChildren())
-        {
-            CheckLeaf(child, "Limits");
-            switch (child.Key.ToUpperInvariant())
-            {
-                case "MAXREQUESTSPERSECOND":
-                case "RATELIMITQUEUELIMIT":
-                    CheckInteger(child, "Limits");
-                    break;
-                default:
-                    throw new InvalidOperationException($"{child.Path} is not an allowed setting.");
-            }
-        }
-    }
-
-    private static void CheckLoadingKeys(IConfigurationSection section)
-    {
-        foreach (IConfigurationSection child in section.GetChildren())
-        {
-            CheckLeaf(child, "Loading");
-            switch (child.Key.ToUpperInvariant())
-            {
-                case "MAXPAGESPERLOAD":
-                    CheckInteger(child, "Loading");
-                    break;
-                case "TASKQUEUEPOLLINTERVAL":
-                    CheckDuration(child, "Loading");
-                    break;
-                default:
-                    throw new InvalidOperationException($"{child.Path} is not an allowed setting.");
-            }
-        }
-    }
-
-    private static void CheckHistoryKeys(IConfigurationSection section)
-    {
-        foreach (IConfigurationSection child in section.GetChildren())
-        {
-            CheckLeaf(child, "History");
-            if (!child.Key.Equals("LoadWorkerConcurrency", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException($"{child.Path} is not an allowed setting.");
-            CheckInteger(child, "History");
-        }
-    }
-
-    private static void CheckProfileKeys(IConfigurationSection section, string profile)
-    {
-        foreach (IConfigurationSection child in section.GetChildren())
-        {
-            CheckLeaf(child, profile);
-            switch (child.Key.ToUpperInvariant())
-            {
-                case "MAXCONNECTIONSPERSERVER":
-                case "MAXRETRYATTEMPTS":
-                    CheckInteger(child, profile);
-                    break;
-                case "RATELIMITACQUIRETIMEOUT":
-                case "ATTEMPTTIMEOUT":
-                case "TOTALREQUESTTIMEOUT":
-                case "BODYREADTIMEOUT":
-                case "RETRYAFTERMAXDELAY":
-                    CheckDuration(child, profile);
-                    break;
-                default:
-                    throw new InvalidOperationException($"{child.Path} is not an allowed setting for profile {profile}.");
-            }
-        }
-    }
-
-    private static void CheckSeriesKeys(IConfigurationSection section, string seriesName)
-    {
-        foreach (IConfigurationSection child in section.GetChildren())
-        {
-            CheckLeaf(child, seriesName);
-            switch (child.Key.ToUpperInvariant())
-            {
-                case "UPDATEINTERVAL":
-                case "PUBLICATIONDELAY":
-                case "REQUESTDELAY":
-                case "INSTRUMENTFETCHTIMEOUT":
-                case "DATARETRYINTERVAL":
-                    CheckDuration(child, seriesName);
-                    break;
-                case "DATARETRYCOUNT":
-                    CheckInteger(child, seriesName);
-                    break;
-                case "PUBLICATIONTIMEMSK":
-                    if (child.Value is string value && !TimeOnly.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
-                        throw new InvalidOperationException($"{child.Path} must be a time of day for series {seriesName}.");
-                    break;
-                default:
-                    throw new InvalidOperationException($"{child.Path} is not an allowed setting for series {seriesName}.");
-            }
-        }
-    }
-
     private static void CheckRealtimeKeys(IConfigurationSection realtime, IConfigurationSection series, string[] seriesNames)
     {
         foreach (IConfigurationSection child in realtime.GetChildren())
         {
             if (child.Key.Equals("Enabled", StringComparison.OrdinalIgnoreCase))
-                CheckLeaf(child, "Realtime");
+            {
+                foreach (IConfigurationSection nested in child.GetChildren())
+                    throw new InvalidOperationException($"{nested.Path} is not an allowed setting.");
+            }
             else if (!child.Key.Equals("Defaults", StringComparison.OrdinalIgnoreCase)
                 && !child.Key.Equals("Series", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException($"{child.Path} is not an allowed setting.");
@@ -371,21 +216,14 @@ public static class MoexOptionsRegistration
         }
     }
 
-    private static void CheckLeaf(IConfigurationSection section, string context)
+    private static void CheckScalarChildren(IConfigurationSection section)
     {
-        foreach (IConfigurationSection child in section.GetChildren())
-            throw new InvalidOperationException($"{child.Path} is not an allowed setting for {context}.");
-    }
-
-    private static void CheckInteger(IConfigurationSection section, string context)
-    {
-        if (section.Value is string value && !int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
-            throw new InvalidOperationException($"{section.Path} must be an integer for {context}.");
-    }
-
-    private static void CheckDuration(IConfigurationSection section, string context)
-    {
-        if (section.Value is string value && !TimeSpan.TryParse(value, CultureInfo.InvariantCulture, out _))
-            throw new InvalidOperationException($"{section.Path} must be a duration for {context}.");
+        foreach (IConfigurationSection setting in section.GetChildren())
+        {
+            foreach (IConfigurationSection nested in setting.GetChildren())
+            {
+                throw new InvalidOperationException($"{nested.Path} is not an allowed setting.");
+            }
+        }
     }
 }
