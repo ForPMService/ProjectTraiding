@@ -42,7 +42,7 @@ public sealed class MoexHttpClient
     public Task<RentedBuffer> GetAsync(
         string clientName,
         string method,
-        Dictionary<string, string>? queryParams,
+        IReadOnlyDictionary<string, string>? queryParams,
         CancellationToken cancellationToken)
     {
         return GetNamedAsync(clientName, method, queryParams, checkStatus: true, cancellationToken);
@@ -56,7 +56,7 @@ public sealed class MoexHttpClient
     public Task<RentedBuffer> GetRawAsync(
         string clientName,
         string method,
-        Dictionary<string, string>? queryParams,
+        IReadOnlyDictionary<string, string>? queryParams,
         CancellationToken cancellationToken)
     {
         return GetNamedAsync(clientName, method, queryParams, checkStatus: false, cancellationToken);
@@ -65,7 +65,7 @@ public sealed class MoexHttpClient
     private async Task<RentedBuffer> GetNamedAsync(
         string clientName,
         string method,
-        Dictionary<string, string>? queryParams,
+        IReadOnlyDictionary<string, string>? queryParams,
         bool checkStatus,
         CancellationToken cancellationToken)
     {
@@ -118,7 +118,7 @@ public sealed class MoexHttpClient
     public static async Task<RentedBuffer> ReadAsync(
         HttpClient client,
         string method,
-        Dictionary<string, string>? queryParams,
+        IReadOnlyDictionary<string, string>? queryParams,
         TimeSpan bodyReadTimeout,
         bool requiresApiKey,
         bool checkStatus,
@@ -178,7 +178,7 @@ public sealed class MoexHttpClient
     private static Uri CreateSafeUri(
         HttpClient client,
         string method,
-        Dictionary<string, string>? queryParams)
+        IReadOnlyDictionary<string, string>? queryParams)
     {
         Uri? baseAddress = client.BaseAddress;
         if (baseAddress is null
@@ -215,7 +215,7 @@ public sealed class MoexHttpClient
         string requestTarget = queryParams is { Count: > 0 }
             ? QueryHelpers.AddQueryString(
                 relativeMethod,
-                (IDictionary<string, string?>)queryParams)
+                (IEnumerable<KeyValuePair<string, string?>>)queryParams)
             : relativeMethod;
 
         if (!Uri.TryCreate(baseAddress, requestTarget, out Uri? requestUri)
