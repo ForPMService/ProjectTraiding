@@ -14,27 +14,21 @@ namespace ProjectTraiding.Moex.HttpNew.Requests;
 public static class MoexRequestBuilder
 {
     private static readonly IReadOnlyDictionary<string, string> TradesStockDefaults =
-        CreateReadOnlyQueryParams(new Dictionary<string, string>(4)
-        {
-            ["iss.meta"] = "off",
-            ["iss.only"] = "trades,dataversion",
-            ["trades.columns"] = MoexColumnSets.TradesStockColumnsParam,
-            ["dataversion.columns"] = MoexColumnSets.DataVersionColumnsParam,
-        });
+        new ReadOnlyDictionary<string, string>(
+            AddTradesDefaults(
+                new Dictionary<string, string>(4),
+                MoexColumnSets.TradesStockColumnsParam));
 
     private static readonly IReadOnlyDictionary<string, string> TradesFuturesDefaults =
-        CreateReadOnlyQueryParams(new Dictionary<string, string>(4)
-        {
-            ["iss.meta"] = "off",
-            ["iss.only"] = "trades,dataversion",
-            ["trades.columns"] = MoexColumnSets.TradesFuturesColumnsParam,
-            ["dataversion.columns"] = MoexColumnSets.DataVersionColumnsParam,
-        });
+        new ReadOnlyDictionary<string, string>(
+            AddTradesDefaults(
+                new Dictionary<string, string>(4),
+                MoexColumnSets.TradesFuturesColumnsParam));
 
     /// <summary>Постоянные параметры штатного запроса стакана с версией данных.</summary>
     /// <remarks>Набор создан один раз и защищён read-only обёрткой; изменять его нельзя.</remarks>
     public static IReadOnlyDictionary<string, string> OrderbookQueryParams { get; } =
-        CreateReadOnlyQueryParams(new Dictionary<string, string>(4)
+        new ReadOnlyDictionary<string, string>(new Dictionary<string, string>(4)
         {
             ["iss.meta"] = "off",
             ["iss.only"] = "orderbook,dataversion",
@@ -45,7 +39,7 @@ public static class MoexRequestBuilder
     /// <summary>Постоянные параметры диагностического снимка securities одного инструмента.</summary>
     /// <remarks>Диагностический ответ не ограничивается колонками.</remarks>
     public static IReadOnlyDictionary<string, string> SecuritiesQueryParams { get; } =
-        CreateReadOnlyQueryParams(new Dictionary<string, string>(2)
+        new ReadOnlyDictionary<string, string>(new Dictionary<string, string>(2)
         {
             ["iss.only"] = "securities",
             ["iss.meta"] = "off",
@@ -54,21 +48,21 @@ public static class MoexRequestBuilder
     /// <summary>Постоянные параметры диагностического снимка marketdata одного инструмента.</summary>
     /// <remarks>Диагностический ответ не ограничивается колонками.</remarks>
     public static IReadOnlyDictionary<string, string> MarketdataQueryParams { get; } =
-        CreateReadOnlyQueryParams(new Dictionary<string, string>(2)
+        new ReadOnlyDictionary<string, string>(new Dictionary<string, string>(2)
         {
             ["iss.only"] = "marketdata",
             ["iss.meta"] = "off",
         });
 
     private static readonly IReadOnlyDictionary<string, string> CatalogStockQueryParams =
-        CreateReadOnlyQueryParams(new Dictionary<string, string>(2)
+        new ReadOnlyDictionary<string, string>(new Dictionary<string, string>(2)
         {
             ["iss.meta"] = "off",
             ["securities.columns"] = MoexColumnSets.SecuritiesStockColumnsParam,
         });
 
     private static readonly IReadOnlyDictionary<string, string> CatalogFuturesQueryParams =
-        CreateReadOnlyQueryParams(new Dictionary<string, string>(2)
+        new ReadOnlyDictionary<string, string>(new Dictionary<string, string>(2)
         {
             ["iss.meta"] = "off",
             ["securities.columns"] = MoexColumnSets.SecuritiesFuturesColumnsParam,
@@ -136,15 +130,7 @@ public static class MoexRequestBuilder
                         $"Декларация {spec.DataKind}/{spec.Market} не содержит интервал свечей.");
                 }
 
-                return new Dictionary<string, string>(6)
-                {
-                    ["from"] = from,
-                    ["till"] = till,
-                    ["interval"] = interval.ToString(CultureInfo.InvariantCulture),
-                    ["iss.meta"] = "off",
-                    ["iss.only"] = spec.RootKey,
-                    [spec.RootKey + ".columns"] = spec.ColumnsParam,
-                };
+                return CreateCandlesQuery(from, till, interval, spec.ColumnsParam);
             case PaginationKind.DaySplit:
                 return new Dictionary<string, string>(3)
                 {
@@ -168,10 +154,7 @@ public static class MoexRequestBuilder
     {
         ArgumentNullException.ThrowIfNull(spec);
 
-        if (!string.Equals(spec.DataKind, "tradestats", StringComparison.Ordinal)
-            && !string.Equals(spec.DataKind, "obstats", StringComparison.Ordinal)
-            && !string.Equals(spec.DataKind, "orderstats", StringComparison.Ordinal)
-            && !string.Equals(spec.DataKind, "futoi", StringComparison.Ordinal))
+        if (spec.DataKind is not ("tradestats" or "obstats" or "orderstats" or "futoi"))
         {
             throw new ArgumentException(
                 $"Запрос последней публикации не поддерживается для {spec.DataKind}.",
@@ -287,15 +270,11 @@ public static class MoexRequestBuilder
             queryParams["next_trade"] = "1";
         }
 
-        queryParams.TryAdd("iss.meta", "off");
-        queryParams.TryAdd("iss.only", "trades,dataversion");
-        queryParams.TryAdd(
-            "trades.columns",
+        return AddTradesDefaults(
+            queryParams,
             market == MoexMarkets.Stock
                 ? MoexColumnSets.TradesStockColumnsParam
                 : MoexColumnSets.TradesFuturesColumnsParam);
-        queryParams.TryAdd("dataversion.columns", MoexColumnSets.DataVersionColumnsParam);
-        return queryParams;
     }
 
     /// <summary>
@@ -316,10 +295,15 @@ public static class MoexRequestBuilder
         };
     }
 
-    private static IReadOnlyDictionary<string, string> CreateReadOnlyQueryParams(
-        Dictionary<string, string> queryParams)
+    private static Dictionary<string, string> AddTradesDefaults(
+        Dictionary<string, string> query,
+        string columnsParam)
     {
-        return new ReadOnlyDictionary<string, string>(queryParams);
+        query.TryAdd("iss.meta", "off");
+        query.TryAdd("iss.only", "trades,dataversion");
+        query.TryAdd("trades.columns", columnsParam);
+        query.TryAdd("dataversion.columns", MoexColumnSets.DataVersionColumnsParam);
+        return query;
     }
 
     private static string FormatDate(DateOnly date)
