@@ -74,36 +74,28 @@ public static class MoexHttpClientRegistration
                 endpoints.CertificateRevocationPolicy);
         });
 
-        RegisterClient(
-            services,
-            MoexHttpClientNames.History,
-            "History",
-            isApim: true,
-            MoexFlows.History,
-            MoexLogSources.Algopack);
-        RegisterClient(
-            services,
-            MoexHttpClientNames.Realtime,
-            "Realtime",
-            isApim: true,
-            MoexFlows.Realtime,
-            MoexLogSources.RealtimeRest);
-        RegisterClient(
-            services,
-            MoexHttpClientNames.CatalogIss,
-            "Catalog",
-            isApim: false,
-            MoexFlows.History,
-            MoexLogSources.Iss);
-        RegisterClient(
-            services,
-            MoexHttpClientNames.CatalogApim,
-            "Catalog",
-            isApim: true,
-            MoexFlows.History,
-            MoexLogSources.Algopack);
+        services.AddSingleton<MoexHttpClient>();
+
+        RegisterClient(services, MoexHttpClientNames.History);
+        RegisterClient(services, MoexHttpClientNames.Realtime);
+        RegisterClient(services, MoexHttpClientNames.CatalogIss);
+        RegisterClient(services, MoexHttpClientNames.CatalogApim);
 
         return services;
+    }
+
+    /// <summary>
+    /// Устанавливает общий адрес и Bearer для именованного или календарного HttpClient.
+    /// Пустой ключ оставляет публичный ISS доступным и не попадает в URI или журнал.
+    /// </summary>
+    public static void ConfigureEndpoint(HttpClient client, string baseUrl, string? algKey)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        client.BaseAddress = EnsureTrailingSlash(baseUrl);
+        client.Timeout = Timeout.InfiniteTimeSpan;
+        client.DefaultRequestHeaders.Authorization = string.IsNullOrWhiteSpace(algKey)
+            ? null
+            : new AuthenticationHeaderValue("Bearer", algKey);
     }
 
     /// <summary>
@@ -112,32 +104,29 @@ public static class MoexHttpClientRegistration
     /// </summary>
     private static void RegisterClient(
         IServiceCollection services,
-        string clientName,
-        string profileName,
-        bool isApim,
-        string flow,
-        string source)
+        string clientName)
     {
+        (string Profile, bool IsApim, string Flow, string Source) clientConfiguration =
+            MoexHttpClientNames.GetConfiguration(clientName);
+
         IHttpClientBuilder builder = services.AddHttpClient(clientName)
             .ConfigureHttpClient((sp, client) =>
             {
                 MoexHttpEndpointsOptions endpoints =
                     sp.GetRequiredService<IOptions<MoexHttpEndpointsOptions>>().Value;
-                string baseUrl = isApim ? endpoints.ApimBaseUrl : endpoints.IssBaseUrl;
-                client.BaseAddress = EnsureTrailingSlash(baseUrl);
-                client.Timeout = Timeout.InfiniteTimeSpan;
-
-                if (isApim && !string.IsNullOrWhiteSpace(endpoints.AlgKey))
-                {
-                    client.DefaultRequestHeaders.Authorization =
-                        new AuthenticationHeaderValue("Bearer", endpoints.AlgKey);
-                }
+                string baseUrl = clientConfiguration.IsApim
+                    ? endpoints.ApimBaseUrl
+                    : endpoints.IssBaseUrl;
+                ConfigureEndpoint(
+                    client,
+                    baseUrl,
+                    clientConfiguration.IsApim ? endpoints.AlgKey : null);
             })
             .ConfigurePrimaryHttpMessageHandler(sp =>
             {
                 MoexHttpProfileOptions profile = sp
                     .GetRequiredService<IOptionsMonitor<MoexHttpProfileOptions>>()
-                    .Get(profileName);
+                    .Get(clientConfiguration.Profile);
                 SocketsHttpHandler handler = new()
                 {
                     AutomaticDecompression = DecompressionMethods.All,
@@ -146,7 +135,7 @@ public static class MoexHttpClientRegistration
                     MaxConnectionsPerServer = profile.MaxConnectionsPerServer,
                 };
 
-                if (isApim)
+                if (clientConfiguration.IsApim)
                 {
                     MoexCertificateTrust trust =
                         sp.GetRequiredService<MoexCertificateTrust>();
@@ -163,21 +152,26 @@ public static class MoexHttpClientRegistration
             .SetHandlerLifetime(Timeout.InfiniteTimeSpan);
 
         builder.AddStandardResilienceHandler().Configure((options, sp) =>
-            ConfigureStandardResilience(options, sp, profileName, clientName, source));
+            ConfigureStandardResilience(
+                options,
+                sp,
+                clientConfiguration.Profile,
+                clientName,
+                clientConfiguration.Source));
 
         // Обработчики добавлены отдельными вызовами после resilience: повтор снова
         // проходит общий лимитер и получает один жетон; журналируется допущенная попытка.
         builder.AddHttpMessageHandler(sp => new MoexRateLimitHandler(
             sp.GetRequiredKeyedService<MoexPriorityRateLimiter>(RateLimiterKey),
             sp.GetRequiredService<IOptionsMonitor<MoexHttpProfileOptions>>()
-                .Get(profileName).RateLimitAcquireTimeout,
+                .Get(clientConfiguration.Profile).RateLimitAcquireTimeout,
             sp.GetRequiredService<ILogger<MoexRateLimitHandler>>(),
-            source,
-            flow));
+            clientConfiguration.Source,
+            clientConfiguration.Flow));
 
         builder.AddHttpMessageHandler(sp => new MoexHttpLoggingHandler(
             sp.GetRequiredService<ILogger<MoexHttpLoggingHandler>>(),
-            source));
+            clientConfiguration.Source));
     }
 
     /// <summary>

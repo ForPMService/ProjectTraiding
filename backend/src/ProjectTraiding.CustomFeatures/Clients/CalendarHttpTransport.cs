@@ -1,107 +1,107 @@
-using Polly.Timeout;
 using ProjectTraiding.CustomFeatures.Errors;
-using ProjectTraiding.CustomFeatures.Options;
+using ProjectTraiding.Moex.Clients.Errors;
+using ProjectTraiding.Moex.HttpNew.Clients;
+using ProjectTraiding.Moex.Infrastructure.Buffers;
 using System.Net;
 
 namespace ProjectTraiding.CustomFeatures.Clients;
 
+/// <summary>
+/// Адаптирует общие HTTP-ошибки к публичным исключениям и итоговому событию календаря.
+/// Сетевой отправкой и чтением тела владеет MoexHttpClient.ReadAsync.
+/// </summary>
 public sealed class CalendarHttpTransport
 {
     private readonly HttpClient _httpClient;
     private readonly ILogger _logger;
-    private readonly string _baseUrl;
+    private readonly TimeSpan _bodyReadTimeout;
     private readonly string _logSource;
     private readonly bool _requiresApiKey;
-    private readonly string? _authorizationHeader;
 
     public CalendarHttpTransport(
         HttpClient httpClient,
         ILogger logger,
-        CalendarSourceOptions options,
-        string baseUrl,
+        TimeSpan bodyReadTimeout,
         string logSource,
         bool requiresApiKey)
     {
         _httpClient = httpClient;
         _logger = logger;
-        _baseUrl = baseUrl;
+        _bodyReadTimeout = bodyReadTimeout;
         _logSource = logSource;
         _requiresApiKey = requiresApiKey;
-        _authorizationHeader = requiresApiKey && !string.IsNullOrWhiteSpace(options.AlgKey)
-            ? "Bearer " + options.AlgKey
-            : null;
     }
 
-    public async Task<HttpResponseMessage> SendAsync(
+    /// <summary>
+    /// Получает тело календарного ответа; адаптер сохраняет прежние ошибки и EventId 312,
+    /// а общий клиент владеет запросом, статусом, телом и ограничением времени чтения.
+    /// </summary>
+    public async Task<RentedBuffer> GetAsync(
         string method,
-        Dictionary<string, string>? queryParams = null,
-        CancellationToken cancellationToken = default)
+        Dictionary<string, string>? queryParams,
+        CancellationToken cancellationToken,
+        bool checkStatus = true)
     {
-        string requestUrl = BuildRequestUrl(method, queryParams);
-        using HttpRequestMessage request = CreateRequest(requestUrl);
         try
         {
-            HttpResponseMessage response = await _httpClient.SendAsync(
-                request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-            CalendarHttpClientHelpers.EnsureSuccessOrThrow(response, method);
-            return response;
+            return await MoexHttpClient.ReadAsync(
+                _httpClient,
+                method,
+                queryParams,
+                _bodyReadTimeout,
+                _requiresApiKey,
+                checkStatus,
+                cancellationToken).ConfigureAwait(false);
         }
-        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        catch (MoexTimeoutException exception)
         {
-            CalendarTimeoutException timeoutEx = new CalendarTimeoutException(
-                $"MOEX request timeout for {method}", method, "http_client", ex);
-            CalendarHttpLogMessages.RequestFailed(_logger, timeoutEx, _logSource, method,
-                timeoutEx.ErrorCategory, null, timeoutEx.TimeoutSource, timeoutEx.Message);
-            throw timeoutEx;
+            CalendarTimeoutException timeoutException =
+                exception.StatusCode == (int)HttpStatusCode.RequestTimeout
+                    ? new CalendarTimeoutException(method)
+                    : new CalendarTimeoutException(
+                        exception.Message,
+                        method,
+                        exception.TimeoutSource,
+                        exception.InnerException);
+
+            if (checkStatus && exception.TimeoutSource != "body_read")
+            {
+                CalendarHttpLogMessages.RequestFailed(
+                    _logger,
+                    timeoutException,
+                    _logSource,
+                    method,
+                    timeoutException.ErrorCategory,
+                    (HttpStatusCode?)timeoutException.StatusCode,
+                    timeoutException.TimeoutSource,
+                    timeoutException.Message);
+            }
+
+            throw timeoutException;
         }
-        catch (TimeoutRejectedException ex)
+        catch (MoexHttpStatusException exception)
         {
-            CalendarTimeoutException timeoutEx = new CalendarTimeoutException(
-                $"MOEX attempt timeout for {method}", method, "polly_attempt", ex);
-            CalendarHttpLogMessages.RequestFailed(_logger, timeoutEx, _logSource, method,
-                timeoutEx.ErrorCategory, null, timeoutEx.TimeoutSource, timeoutEx.Message);
-            throw timeoutEx;
+            int statusCode = exception.StatusCode
+                ?? throw new InvalidOperationException("MOEX status exception has no status code.");
+            CalendarHttpStatusException statusException = new(
+                method,
+                statusCode,
+                exception.ErrorCategory);
+
+            if (checkStatus)
+            {
+                CalendarHttpLogMessages.RequestFailed(
+                    _logger,
+                    statusException,
+                    _logSource,
+                    method,
+                    statusException.ErrorCategory,
+                    (HttpStatusCode?)statusException.StatusCode,
+                    null,
+                    statusException.Message);
+            }
+
+            throw statusException;
         }
-        catch (CalendarHttpException ex)
-        {
-            CalendarHttpLogMessages.RequestFailed(_logger, ex, _logSource, method,
-                ex.ErrorCategory, (HttpStatusCode?)ex.StatusCode,
-                (ex as CalendarTimeoutException)?.TimeoutSource, ex.Message);
-            throw;
-        }
-    }
-
-    public async Task<HttpResponseMessage> SendWithoutStatusCheckAsync(
-        string method,
-        Dictionary<string, string>? queryParams = null,
-        CancellationToken cancellationToken = default)
-    {
-        string requestUrl = BuildRequestUrl(method, queryParams);
-        using HttpRequestMessage request = CreateRequest(requestUrl);
-        return await _httpClient.SendAsync(
-            request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-    }
-
-    private string BuildRequestUrl(string method, Dictionary<string, string>? queryParams)
-    {
-        if (queryParams is not { Count: > 0 })
-            return _baseUrl + method;
-
-        QueryString queryString = QueryString.Create(
-            queryParams.Select(pair => new KeyValuePair<string, string?>(pair.Key, pair.Value)));
-        return _baseUrl + method + queryString.ToString();
-    }
-
-    private HttpRequestMessage CreateRequest(string requestUrl)
-    {
-        if (_requiresApiKey && _authorizationHeader is null)
-            throw new InvalidOperationException(
-                "MOEX ALGOPACK API key is not configured. Set MoexAlg:Key via user-secrets or environment variable.");
-
-        HttpRequestMessage request = new(HttpMethod.Get, requestUrl);
-        if (_authorizationHeader is not null)
-            request.Headers.Add("Authorization", _authorizationHeader);
-
-        return request;
     }
 }

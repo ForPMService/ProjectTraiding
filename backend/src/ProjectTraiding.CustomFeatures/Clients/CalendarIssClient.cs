@@ -1,15 +1,14 @@
 using Microsoft.Extensions.Options;
 using ProjectTraiding.CustomFeatures.Contracts.Dto.Calendar;
-using ProjectTraiding.CustomFeatures.Infrastructure.Buffers;
 using ProjectTraiding.CustomFeatures.Options;
 using ProjectTraiding.CustomFeatures.Parsing;
+using ProjectTraiding.Moex.Infrastructure.Buffers;
 using System.Globalization;
 
 namespace ProjectTraiding.CustomFeatures.Clients;
 
 public class CalendarIssClient
 {
-    private readonly CalendarSourceOptions _options;
     private readonly CalendarHttpTransport _transport;
 
     public CalendarIssClient(
@@ -17,12 +16,11 @@ public class CalendarIssClient
         HttpClient httpClient,
         ILogger<CalendarIssClient> logger)
     {
-        _options = options.Value;
+        CalendarSourceOptions sourceOptions = options.Value;
         _transport = new CalendarHttpTransport(
             httpClient,
             logger,
-            _options,
-            _options.IssBaseUrl,
+            sourceOptions.BodyReadTimeout,
             CalendarLogSources.Iss,
             requiresApiKey: false);
     }
@@ -32,7 +30,7 @@ public class CalendarIssClient
         CancellationToken ct)
     {
         string endpoint = $"/engines/{engine}.json";
-        using RentedBuffer buffer = await RentAsync(endpoint, null, ct);
+        using RentedBuffer buffer = await _transport.GetAsync(endpoint, null, ct);
         return ParsingIssCalendar.ParseEngine(buffer.Memory);
     }
 
@@ -53,24 +51,14 @@ public class CalendarIssClient
         if (status is not null)
             queryParams["status"] = status;
 
-        using RentedBuffer buffer = await RentAsync(endpoint, queryParams, ct);
+        using RentedBuffer buffer = await _transport.GetAsync(endpoint, queryParams, ct);
         return ParsingIssCalendar.ParseListing(buffer.Memory);
     }
 
     public async Task<List<SplitWriteDTO>> GetSplits(CancellationToken ct)
     {
         const string endpoint = "/statistics/engines/stock/splits.json";
-        using RentedBuffer buffer = await RentAsync(endpoint, null, ct);
+        using RentedBuffer buffer = await _transport.GetAsync(endpoint, null, ct);
         return ParsingIssCalendar.ParseSplits(buffer.Memory);
-    }
-
-    private async Task<RentedBuffer> RentAsync(
-        string endpoint,
-        Dictionary<string, string>? queryParams,
-        CancellationToken ct)
-    {
-        using HttpResponseMessage response = await _transport.SendAsync(endpoint, queryParams, ct);
-        return await RentedBuffer.RentFromResponseAsync(
-            response, _options.BodyReadTimeout, endpoint, ct);
     }
 }

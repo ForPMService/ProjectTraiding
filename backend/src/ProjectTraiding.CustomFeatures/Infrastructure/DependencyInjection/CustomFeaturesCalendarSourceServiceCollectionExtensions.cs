@@ -3,6 +3,8 @@ using Microsoft.Extensions.Options;
 using Polly.Timeout;
 using ProjectTraiding.CustomFeatures.Clients;
 using ProjectTraiding.CustomFeatures.Options;
+using ProjectTraiding.Moex.Clients;
+using ProjectTraiding.Moex.HttpNew.Clients;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Security;
@@ -46,8 +48,10 @@ public static class CustomFeaturesCalendarSourceServiceCollectionExtensions
             LoadCertificateSet(certificatesDirectory, "Roots", ExpectedRootHashes),
             LoadCertificateSet(certificatesDirectory, "Intermediates", ExpectedIntermediateHashes));
 
-        AddCalendarHttpClient<CalendarApimClient>(services, options, CalendarLogSources.Apim, nucTrust);
-        AddCalendarHttpClient<CalendarIssClient>(services, options, CalendarLogSources.Iss, nucTrust: null);
+        AddCalendarHttpClient<CalendarApimClient>(
+            services, options, CalendarLogSources.Apim, isApim: true, nucTrust);
+        AddCalendarHttpClient<CalendarIssClient>(
+            services, options, CalendarLogSources.Iss, isApim: false, nucTrust: null);
 
         return services;
     }
@@ -57,12 +61,16 @@ public static class CustomFeaturesCalendarSourceServiceCollectionExtensions
         IServiceCollection services,
         CalendarSourceOptions options,
         string logSource,
+        bool isApim,
         (X509Certificate2Collection Roots, X509Certificate2Collection Intermediates)? nucTrust)
         where TClient : class
     {
         IHttpClientBuilder builder = services.AddHttpClient<TClient>(client =>
         {
-            client.Timeout = Timeout.InfiniteTimeSpan;
+            MoexHttpClientRegistration.ConfigureEndpoint(
+                client,
+                isApim ? options.ApimBaseUrl : options.IssBaseUrl,
+                isApim ? options.AlgKey : null);
         }).ConfigurePrimaryHttpMessageHandler(sp =>
         {
             CalendarSourceOptions sourceOptions = sp
@@ -128,7 +136,7 @@ public static class CustomFeaturesCalendarSourceServiceCollectionExtensions
         {
             if (args.Outcome.Result is HttpResponseMessage { StatusCode: (HttpStatusCode)429 } resp)
             {
-                TimeSpan? delay = CalendarHttpClientHelpers.GetRetryAfterForPolly(
+                TimeSpan? delay = HttpClientHelpers.GetRetryAfterForPolly(
                     resp,
                     TimeSpan.FromMinutes(2));
                 if (delay is not null)
@@ -154,7 +162,7 @@ public static class CustomFeaturesCalendarSourceServiceCollectionExtensions
             null when args.Outcome.Exception is TaskCanceledException => CalendarErrorTypes.Timeout,
             null when args.Outcome.Exception is HttpRequestException => CalendarErrorTypes.TransportError,
             null => CalendarErrorTypes.Unknown,
-            _ => CalendarHttpClientHelpers.ClassifyStatus(status.Value)
+            _ => HttpClientHelpers.ClassifyStatus(status.Value)
         };
 
         CalendarHttpLogMessages.RetryAttempt(

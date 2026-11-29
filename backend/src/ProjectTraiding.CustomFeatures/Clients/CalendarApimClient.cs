@@ -1,8 +1,8 @@
 using Microsoft.Extensions.Options;
 using ProjectTraiding.CustomFeatures.Contracts.Dto.Calendar;
-using ProjectTraiding.CustomFeatures.Infrastructure.Buffers;
 using ProjectTraiding.CustomFeatures.Options;
 using ProjectTraiding.CustomFeatures.Parsing;
+using ProjectTraiding.Moex.Infrastructure.Buffers;
 using System.Globalization;
 using System.Text;
 
@@ -10,7 +10,6 @@ namespace ProjectTraiding.CustomFeatures.Clients;
 
 public class CalendarApimClient
 {
-    private readonly CalendarSourceOptions _options;
     private readonly CalendarHttpTransport _transport;
 
     public CalendarApimClient(
@@ -18,12 +17,11 @@ public class CalendarApimClient
         HttpClient httpClient,
         ILogger<CalendarApimClient> logger)
     {
-        _options = options.Value;
+        CalendarSourceOptions sourceOptions = options.Value;
         _transport = new CalendarHttpTransport(
             httpClient,
             logger,
-            _options,
-            _options.ApimBaseUrl,
+            sourceOptions.BodyReadTimeout,
             CalendarLogSources.Apim,
             requiresApiKey: true);
     }
@@ -33,13 +31,9 @@ public class CalendarApimClient
         Dictionary<string, string>? queryParams = null,
         CancellationToken cancellationToken = default)
     {
-        using HttpResponseMessage response =
-            await _transport.SendWithoutStatusCheckAsync(method, queryParams, cancellationToken);
-
-        using RentedBuffer rentedArr = await RentedBuffer.RentFromResponseAsync(
-            response, _options.BodyReadTimeout, method, cancellationToken);
-
-        return Encoding.UTF8.GetString(rentedArr.Span);
+        using RentedBuffer buffer = await _transport.GetAsync(
+            method, queryParams, cancellationToken, checkStatus: false);
+        return Encoding.UTF8.GetString(buffer.Span);
     }
 
     public async Task<List<CalendarOffDaysMarketDTO>> GetStockOffDays(
@@ -48,7 +42,7 @@ public class CalendarApimClient
         CancellationToken ct)
     {
         const string endpoint = "/calendars/stock.json";
-        using RentedBuffer buffer = await RentAsync(
+        using RentedBuffer buffer = await _transport.GetAsync(
             endpoint, CreateDateRangeQuery(from, till, true), ct);
         return ParsingCalendar.ParseOffDaysMarket(buffer.Memory);
     }
@@ -59,7 +53,7 @@ public class CalendarApimClient
         CancellationToken ct)
     {
         const string endpoint = "/calendars/futures.json";
-        using RentedBuffer buffer = await RentAsync(
+        using RentedBuffer buffer = await _transport.GetAsync(
             endpoint, CreateDateRangeQuery(from, till, true), ct);
         return ParsingCalendar.ParseOffDaysMarket(buffer.Memory);
     }
@@ -68,7 +62,7 @@ public class CalendarApimClient
         GetFuturesSecurities(DateOnly from, DateOnly till, CancellationToken ct)
     {
         const string endpoint = "/calendars/futures/securities.json";
-        using RentedBuffer buffer = await RentAsync(
+        using RentedBuffer buffer = await _transport.GetAsync(
             endpoint, CreateDateRangeQuery(from, till, false), ct);
         return ParsingCalendar.ParseFuturesSecurities(buffer.Memory);
     }
@@ -76,7 +70,7 @@ public class CalendarApimClient
     public async Task<List<RfudSecurityDTO>> GetActiveRfudSecIds(CancellationToken ct)
     {
         const string endpoint = "/engines/futures/markets/forts/boards/RFUD/securities.json?iss.meta=off";
-        using RentedBuffer buffer = await RentAsync(endpoint, null, ct);
+        using RentedBuffer buffer = await _transport.GetAsync(endpoint, null, ct);
         return ParsingRfudSecurities.ParseSecIds(buffer.Memory);
     }
 
@@ -92,25 +86,15 @@ public class CalendarApimClient
     public async Task<List<TradingPeriodWriteDTO>> GetStockSessions(CancellationToken ct)
     {
         const string endpoint = "/calendars/stock/session.json";
-        using RentedBuffer buffer = await RentAsync(endpoint, null, ct);
+        using RentedBuffer buffer = await _transport.GetAsync(endpoint, null, ct);
         return ParsingSessions.ParseStockSessions(buffer.Memory);
     }
 
     public async Task<List<TradingPeriodWriteDTO>> GetFuturesSessions(CancellationToken ct)
     {
         const string endpoint = "/calendars/futures/session.json";
-        using RentedBuffer buffer = await RentAsync(endpoint, null, ct);
+        using RentedBuffer buffer = await _transport.GetAsync(endpoint, null, ct);
         return ParsingSessions.ParseFuturesSessions(buffer.Memory);
-    }
-
-    private async Task<RentedBuffer> RentAsync(
-        string endpoint,
-        Dictionary<string, string>? queryParams,
-        CancellationToken ct)
-    {
-        using HttpResponseMessage response = await _transport.SendAsync(endpoint, queryParams, ct);
-        return await RentedBuffer.RentFromResponseAsync(
-            response, _options.BodyReadTimeout, endpoint, ct);
     }
 
     private static Dictionary<string, string> CreateDateRangeQuery(
