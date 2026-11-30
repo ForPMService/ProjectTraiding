@@ -540,7 +540,7 @@ public sealed class AlgopackCurrentDayService : BackgroundService
             try
             {
                 await _pageReader.ReadPagesAsync(
-                    spec, secid, boardId: null, today, today, operationTags,
+                    spec, spec.Pagination, secid, boardId: null, today, today, operationTags,
                     statsWriter, candleWriter,
                     lastSourceTime, ingestPriority: 0, acceptedCandles,
                     state, BeforeFetch, AfterPage, fetchCts.Token);
@@ -668,7 +668,7 @@ public sealed class AlgopackCurrentDayService : BackgroundService
             try
             {
                 await _pageReader.ReadPagesAsync(
-                    spec, secid, boardId: null, today, today, operationTags,
+                    spec, spec.Pagination, secid, boardId: null, today, today, operationTags,
                     writer, candleWriter: null,
                     lastSourceTime, ingestPriority: 0, acceptedCandles: null,
                     state, BeforeFetch, AfterPage, fetchCts.Token);

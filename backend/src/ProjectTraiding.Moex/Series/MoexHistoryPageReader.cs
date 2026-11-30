@@ -66,7 +66,8 @@ public sealed class MoexHistoryPageReader
 
     internal async Task ReadPagesAsync<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TRow>(
-        MoexSeriesSpec spec, string secId, string? boardId, DateOnly from, DateOnly till,
+        MoexSeriesSpec spec, PaginationKind pagination, string secId, string? boardId,
+        DateOnly from, DateOnly till,
         MoexOperationTags operationTags,
         ProtobufBatchWriter<TRow> writer, ProtobufBatchWriter<CandleRow>? candleWriter,
         DateTime? lastSourceTime, uint ingestPriority, List<CandleRow>? acceptedCandles,
@@ -86,11 +87,12 @@ public sealed class MoexHistoryPageReader
         int pages = 0;
         int totalRows = 0;
         DateOnly day = from;
+        bool daySplit = pagination == PaginationKind.DaySplit;
+        bool readCursor = pagination == PaginationKind.Cursor;
 
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            bool daySplit = spec.Pagination == PaginationKind.DaySplit;
             DateOnly pageFrom = daySplit ? day : from;
             DateOnly pageTill = daySplit ? day : till;
             string pagePosition = daySplit
@@ -104,13 +106,13 @@ public sealed class MoexHistoryPageReader
             try
             {
                 (int SourceRows, PaginationCursorDTO Cursor) page = await ReadPageAsync(
-                    method, query, secId, operationTags, state, spec, writer, candleWriter,
+                    method, query, secId, operationTags, state, spec, readCursor, writer, candleWriter,
                     lastSourceTime, ingestPriority, acceptedCandles, cancellationToken);
                 sourceRows = page.SourceRows;
                 cursor = page.Cursor;
             }
             catch (Exception exception) when (
-                spec.Pagination == PaginationKind.DaySplit && IsRecoverableReadFailure(exception))
+                daySplit && IsRecoverableReadFailure(exception))
             {
                 state.RecordReadFailure(day, day, exception.Message);
             }
@@ -120,8 +122,32 @@ public sealed class MoexHistoryPageReader
             MoexLogMessages.PageReceived(
                 _logger, method, pages, state.PageAcceptedRows, state.LastPageElapsed);
 
-            bool hasNext = TryNextPage(
-                spec, cursor, sourceRows, ref start, ref day, till, pages, query, method);
+            bool hasNext = MoexPagination.TryNextPage(
+                pagination,
+                cursor,
+                sourceRows,
+                FixedPageSize,
+                pages,
+                _options.MaxPagesPerLoad,
+                ref start,
+                ref day,
+                till,
+                _logger,
+                method);
+            if (hasNext)
+            {
+                if (daySplit)
+                {
+                    string date = FormatDate(day);
+                    query["from"] = date;
+                    query["till"] = date;
+                }
+                else
+                {
+                    query["start"] = start.ToString(CultureInfo.InvariantCulture);
+                }
+            }
+
             state.RecordSkippedDiagnostics();
             if (afterPage is not null)
                 await afterPage(cancellationToken);
@@ -136,7 +162,7 @@ public sealed class MoexHistoryPageReader
     private async Task<(int SourceRows, PaginationCursorDTO Cursor)> ReadPageAsync<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TRow>(
         string method, Dictionary<string, string> query, string secId, MoexOperationTags operationTags,
-        HistoricalReadState state, MoexSeriesSpec spec, ProtobufBatchWriter<TRow> writer,
+        HistoricalReadState state, MoexSeriesSpec spec, bool readCursor, ProtobufBatchWriter<TRow> writer,
         ProtobufBatchWriter<CandleRow>? candleWriter, DateTime? lastSourceTime, uint ingestPriority,
         List<CandleRow>? acceptedCandles, CancellationToken cancellationToken)
         where TRow : struct
@@ -161,7 +187,7 @@ public sealed class MoexHistoryPageReader
             };
             parserStarted = true;
             (int SourceRows, PaginationCursorDTO Cursor) result = ParsePage(
-                body.Span, spec, secId, writer, candleWriter,
+                body.Span, spec, readCursor, secId, writer, candleWriter,
                 lastSourceTime, ingestPriority, acceptedCandles, state);
             parseSucceeded = true;
             state.LastPageElapsed = Stopwatch.GetElapsedTime(pageStart);
@@ -209,7 +235,7 @@ public sealed class MoexHistoryPageReader
 
     private static (int SourceRows, PaginationCursorDTO Cursor) ParsePage<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TRow>(
-        ReadOnlySpan<byte> body, MoexSeriesSpec spec, string secId, ProtobufBatchWriter<TRow> writer,
+        ReadOnlySpan<byte> body, MoexSeriesSpec spec, bool readCursor, string secId, ProtobufBatchWriter<TRow> writer,
         ProtobufBatchWriter<CandleRow>? candleWriter, DateTime? lastSourceTime, uint ingestPriority,
         List<CandleRow>? acceptedCandles, HistoricalReadState state)
         where TRow : struct
@@ -258,7 +284,7 @@ public sealed class MoexHistoryPageReader
                     }
                 }
             }
-            else if (reader.ValueTextEquals("data.cursor"u8))
+            else if (readCursor && reader.ValueTextEquals("data.cursor"u8))
             {
                 cursor = ParseHelpersUtf8.ReadCursorRootObject(ref reader);
             }
@@ -385,40 +411,6 @@ public sealed class MoexHistoryPageReader
                 state.RecordAccepted(sourceTime);
         }
         return rowIndex;
-    }
-
-    private bool TryNextPage(
-        MoexSeriesSpec spec, PaginationCursorDTO cursor, int sourceRows,
-        ref int start, ref DateOnly day, DateOnly till, int pages,
-        Dictionary<string, string> query, string method)
-    {
-        switch (spec.Pagination)
-        {
-            case PaginationKind.Cursor:
-                if (!MoexPagination.TryNextCursor(
-                    cursor, start, pages, _options.MaxPagesPerLoad, _logger, method, out int nextStart))
-                    return false;
-                start = nextStart;
-                query["start"] = start.ToString(CultureInfo.InvariantCulture);
-                return true;
-            case PaginationKind.FixedPage:
-                if (!MoexPagination.TryNextFixedPage(
-                    start, sourceRows, FixedPageSize, pages, _options.MaxPagesPerLoad,
-                    _logger, method, out int nextPageStart))
-                    return false;
-                start = nextPageStart;
-                query["start"] = start.ToString(CultureInfo.InvariantCulture);
-                return true;
-            case PaginationKind.DaySplit:
-                if (!MoexPagination.TryNextDay(day, till, out DateOnly nextDay))
-                    return false;
-                day = nextDay;
-                query["from"] = FormatDate(day);
-                query["till"] = FormatDate(day);
-                return true;
-            default:
-                throw new NotSupportedException($"Неизвестный тип пагинации {spec.Pagination}.");
-        }
     }
 
     private async Task<RentedBuffer> ReadRealtimeBodyAsync(

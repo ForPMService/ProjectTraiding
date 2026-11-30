@@ -144,7 +144,7 @@ public sealed class SpecLoadHandler
                 try
                 {
                     await _reader.ReadPagesAsync(
-                        spec, task.Secid, boardId: task.Boardid, from, till, tags,
+                        spec, spec.Pagination, task.Secid, boardId: task.Boardid, from, till, tags,
                         writer, candleWriter: null,
                         lastSourceTime: null, ingestPriority: 1, acceptedCandles: null,
                         state, beforeRequest: null, afterPage: AfterPage, cancellationToken);
@@ -226,7 +226,7 @@ public sealed class SpecLoadHandler
                 try
                 {
                     await _reader.ReadPagesAsync(
-                        spec, task.Secid, boardId: null, from, till, tags,
+                        spec, spec.Pagination, task.Secid, boardId: null, from, till, tags,
                         statsWriter, candleWriter,
                         lastSourceTime: null, ingestPriority: 1, acceptedCandles: null,
                         state, beforeRequest: null, afterPage: AfterPage, cancellationToken);
@@ -315,7 +315,7 @@ public sealed class SpecLoadHandler
                 try
                 {
                     await _reader.ReadPagesAsync(
-                        spec, task.Secid, boardId: null, from, till, tags,
+                        spec, spec.Pagination, task.Secid, boardId: null, from, till, tags,
                         writer, candleWriter: null,
                         lastSourceTime: null, ingestPriority: 0, acceptedCandles: null,
                         state, beforeRequest: null, afterPage: AfterPage, cancellationToken);

@@ -8,6 +8,7 @@ public enum PaginationKind
     Cursor,
     DaySplit,
     FixedPage,
+    None,
 }
 
 public sealed class MoexSeriesSpec

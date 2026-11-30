@@ -2,6 +2,7 @@
 using Microsoft.Extensions.Logging;
 using ProjectTraiding.Moex.Clients;
 using ProjectTraiding.Moex.Contracts.Dto;
+using ProjectTraiding.Moex.Series;
 
 namespace ProjectTraiding.Moex.Pagination;
 
@@ -116,6 +117,7 @@ internal static class MoexPagination
         return true;
     }
 
+    // FUTOI ограничивает ответ 1000 строками и игнорирует start, поэтому история загружается по отдельным дням.
     internal static bool TryNextDay(
         DateOnly current,
         DateOnly till,
@@ -131,5 +133,54 @@ internal static class MoexPagination
 
         nextDay = current.AddDays(1);
         return true;
+    }
+
+    internal static bool TryNextPage(
+        PaginationKind pagination,
+        PaginationCursorDTO cursor,
+        int sourceRows,
+        int pageSize,
+        int pagesRead,
+        int maxPages,
+        ref int start,
+        ref DateOnly day,
+        DateOnly till,
+        ILogger logger,
+        string endpoint)
+    {
+        switch (pagination)
+        {
+            case PaginationKind.Cursor:
+                if (!TryNextCursor(
+                    cursor, start, pagesRead, maxPages,
+                    logger, endpoint, out int nextStart))
+                    return false;
+
+                start = nextStart;
+                return true;
+
+            case PaginationKind.FixedPage:
+                if (!TryNextFixedPage(
+                    start, sourceRows, pageSize, pagesRead,
+                    maxPages, logger, endpoint, out int nextPageStart))
+                    return false;
+
+                start = nextPageStart;
+                return true;
+
+            case PaginationKind.DaySplit:
+                if (!TryNextDay(day, till, out DateOnly nextDay))
+                    return false;
+
+                day = nextDay;
+                return true;
+
+            case PaginationKind.None:
+                return false;
+
+            default:
+                throw new NotSupportedException(
+                    $"Неизвестный тип пагинации {pagination}.");
+        }
     }
 }
