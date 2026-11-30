@@ -163,19 +163,6 @@ public static class MoexRealtimeParser
         ReadResponseObjectEnd(ref reader);
     }
 
-    private static void ReadResponseObjectEnd(ref Utf8JsonReader reader)
-    {
-        while (reader.Read())
-        {
-            if (reader.TokenType == JsonTokenType.EndObject)
-                return;
-            if (reader.TokenType == JsonTokenType.PropertyName)
-                reader.Skip();
-        }
-
-        ParseHelpersUtf8.SchemaMismatch("Объект ответа MOEX не завершился EndObject.");
-    }
-
     private static void ReadStockTradeRows(
         ref Utf8JsonReader reader,
         ProtobufBatchWriter<RealtimeStockTradeRow>? writer,

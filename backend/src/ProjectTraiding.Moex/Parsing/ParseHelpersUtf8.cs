@@ -158,89 +158,6 @@ namespace ProjectTraiding.Moex.Parsing
         }
 
         /// <summary>
-        /// На входе reader стоит на StartObject таблицы. Проверяет columns и оставляет
-        /// reader на StartArray секции data.
-        /// </summary>
-        internal static void ReadTableDataArrayStart(
-            ref Utf8JsonReader reader,
-            ImmutableArray<string> columns,
-            string rootKey)
-        {
-            bool foundColumns = false;
-            while (reader.Read())
-            {
-                if (reader.TokenType == JsonTokenType.EndObject)
-                {
-                    ValidateStructure(foundColumns, false, rootKey);
-                    SchemaMismatch($"[{rootKey}] Блок не содержит секцию 'data'.");
-                }
-
-                if (reader.TokenType != JsonTokenType.PropertyName)
-                    continue;
-
-                if (reader.ValueTextEquals("columns"u8))
-                {
-                    if (foundColumns)
-                        SchemaMismatch($"[{rootKey}] Повторная секция 'columns'.");
-                    foundColumns = true;
-                    ValidateInputColumnsUtf8(ref reader, columns, rootKey);
-                }
-                else if (reader.ValueTextEquals("data"u8))
-                {
-                    if (!foundColumns)
-                    {
-                        SchemaMismatch(
-                            $"[{rootKey}] Секция 'data' встретилась до 'columns'. " +
-                            "Порядок columns → data обязателен.");
-                    }
-
-                    ReadAndExpect(ref reader, JsonTokenType.StartArray, "data", rootKey);
-                    return;
-                }
-                else
-                {
-                    reader.Skip();
-                }
-            }
-
-            ValidateStructure(foundColumns, false, rootKey);
-            SchemaMismatch($"[{rootKey}] Блок не содержит секцию 'data'.");
-        }
-
-        /// <summary>
-        /// На входе reader стоит на EndArray секции data. Проверяет оставшуюся часть
-        /// таблицы и оставляет reader на EndObject.
-        /// </summary>
-        internal static void ReadTableObjectEnd(
-            ref Utf8JsonReader reader,
-            string rootKey)
-        {
-            if (reader.TokenType != JsonTokenType.EndArray)
-            {
-                SchemaMismatch(
-                    $"[{rootKey}] Секция 'data' не завершилась EndArray.");
-            }
-
-            while (reader.Read())
-            {
-                if (reader.TokenType == JsonTokenType.EndObject)
-                    return;
-
-                if (reader.TokenType != JsonTokenType.PropertyName)
-                    continue;
-
-                if (reader.ValueTextEquals("columns"u8))
-                    SchemaMismatch($"[{rootKey}] Повторная секция 'columns'.");
-                if (reader.ValueTextEquals("data"u8))
-                    SchemaMismatch($"[{rootKey}] Повторная секция 'data'.");
-
-                reader.Skip();
-            }
-
-            SchemaMismatch($"[{rootKey}] Блок не завершился EndObject.");
-        }
-
-        /// <summary>
         /// Читает служебную таблицу dataversion из того же ответа. Null в её колонках
         /// остаётся допустимым; ошибку разбора самой даты сессии возвращает отдельно.
         /// </summary>
@@ -251,62 +168,112 @@ namespace ProjectTraiding.Moex.Parsing
             const string rootKey = "dataversion";
             Utf8JsonReader reader = new(body);
             SkipToRootObject(ref reader, rootKey);
-            ReadTableDataArrayStart(ref reader, MoexColumnSets.DataVersion, rootKey);
+            bool foundColumns = false;
+            bool foundData = false;
+            bool foundObjectEnd = false;
+            string? sessionDate = null;
 
-            if (!reader.Read() || reader.TokenType == JsonTokenType.EndArray)
+            while (reader.Read())
             {
-                SchemaMismatch($"[{rootKey}] Блок dataversion не содержит ни одной строки.");
+                if (reader.TokenType == JsonTokenType.EndObject)
+                {
+                    foundObjectEnd = true;
+                    break;
+                }
+
+                if (reader.TokenType != JsonTokenType.PropertyName)
+                    continue;
+
+                if (reader.ValueTextEquals("columns"u8))
+                {
+                    if (foundColumns)
+                        SchemaMismatch($"[{rootKey}] Повторная секция 'columns'.");
+                    foundColumns = true;
+                    ValidateInputColumnsUtf8(
+                        ref reader, MoexColumnSets.DataVersion, rootKey);
+                }
+                else if (reader.ValueTextEquals("data"u8))
+                {
+                    if (foundData)
+                        SchemaMismatch($"[{rootKey}] Повторная секция 'data'.");
+                    if (!foundColumns)
+                    {
+                        SchemaMismatch(
+                            $"[{rootKey}] Секция 'data' встретилась до 'columns'. " +
+                            "Порядок columns → data обязателен.");
+                    }
+
+                    foundData = true;
+                    ReadAndExpect(ref reader, JsonTokenType.StartArray, "data", rootKey);
+
+                    if (!reader.Read() || reader.TokenType == JsonTokenType.EndArray)
+                        SchemaMismatch(
+                            $"[{rootKey}] Блок dataversion не содержит ни одной строки.");
+                    if (reader.TokenType != JsonTokenType.StartArray)
+                    {
+                        SchemaMismatch(
+                            $"[{rootKey}] Ожидалась строка-массив в data, " +
+                            $"получено {reader.TokenType}.");
+                    }
+
+                    string? error;
+                    if (!reader.Read() || reader.TokenType == JsonTokenType.EndArray)
+                        SchemaMismatch(
+                            $"[{rootKey}] Недостаточно значений строки: data_version.");
+                    if (reader.TokenType is JsonTokenType.StartArray or JsonTokenType.StartObject)
+                        SchemaMismatch(
+                            $"[{rootKey}] data_version должно быть скалярным значением.");
+                    _ = ReadInt(ref reader, out error);
+                    if (error is not null)
+                        throw new InvalidOperationException($"[{rootKey}] data_version: {error}");
+
+                    if (!reader.Read() || reader.TokenType == JsonTokenType.EndArray)
+                        SchemaMismatch($"[{rootKey}] Недостаточно значений строки: seqnum.");
+                    if (reader.TokenType is JsonTokenType.StartArray or JsonTokenType.StartObject)
+                        SchemaMismatch($"[{rootKey}] seqnum должно быть скалярным значением.");
+                    _ = ReadLong(ref reader, out error);
+                    if (error is not null)
+                        throw new InvalidOperationException($"[{rootKey}] seqnum: {error}");
+
+                    if (!reader.Read() || reader.TokenType == JsonTokenType.EndArray)
+                        SchemaMismatch($"[{rootKey}] Недостаточно значений строки: trade_date.");
+                    if (reader.TokenType is JsonTokenType.StartArray or JsonTokenType.StartObject)
+                        SchemaMismatch($"[{rootKey}] trade_date должно быть скалярным значением.");
+                    ExpectString(ref reader, out error);
+                    if (error is not null)
+                        throw new InvalidOperationException($"[{rootKey}] trade_date: {error}");
+
+                    if (!reader.Read() || reader.TokenType == JsonTokenType.EndArray)
+                        SchemaMismatch(
+                            $"[{rootKey}] Недостаточно значений строки: trade_session_date.");
+                    if (reader.TokenType is JsonTokenType.StartArray or JsonTokenType.StartObject)
+                        SchemaMismatch(
+                            $"[{rootKey}] trade_session_date должно быть скалярным значением.");
+                    sessionDate = ReadString(ref reader, out error);
+                    if (error is not null)
+                        throw new InvalidOperationException(
+                            $"[{rootKey}] trade_session_date: {error}");
+
+                    int columnIndex = MoexColumnSets.DataVersion.Length;
+                    if (!TryRowEnd(
+                        ref reader, ref columnIndex,
+                        MoexColumnSets.DataVersion.Length, out error))
+                    {
+                        SchemaMismatch($"[{rootKey}] {error}");
+                    }
+
+                    ReadAndExpect(ref reader, JsonTokenType.EndArray, "data", rootKey);
+                }
+                else
+                {
+                    reader.Skip();
+                }
             }
-            if (reader.TokenType != JsonTokenType.StartArray)
-            {
-                SchemaMismatch(
-                    $"[{rootKey}] Ожидалась строка-массив в data, " +
-                    $"получено {reader.TokenType}.");
-            }
 
-            string? error;
-            if (!reader.Read() || reader.TokenType == JsonTokenType.EndArray)
-                SchemaMismatch($"[{rootKey}] Недостаточно значений строки: data_version.");
-            if (reader.TokenType is JsonTokenType.StartArray or JsonTokenType.StartObject)
-                SchemaMismatch($"[{rootKey}] data_version должно быть скалярным значением.");
-            _ = ReadInt(ref reader, out error);
-            if (error is not null)
-                throw new InvalidOperationException($"[{rootKey}] data_version: {error}");
+            if (!foundObjectEnd)
+                SchemaMismatch($"[{rootKey}] Блок dataversion не завершился EndObject.");
 
-            if (!reader.Read() || reader.TokenType == JsonTokenType.EndArray)
-                SchemaMismatch($"[{rootKey}] Недостаточно значений строки: seqnum.");
-            if (reader.TokenType is JsonTokenType.StartArray or JsonTokenType.StartObject)
-                SchemaMismatch($"[{rootKey}] seqnum должно быть скалярным значением.");
-            _ = ReadLong(ref reader, out error);
-            if (error is not null)
-                throw new InvalidOperationException($"[{rootKey}] seqnum: {error}");
-
-            if (!reader.Read() || reader.TokenType == JsonTokenType.EndArray)
-                SchemaMismatch($"[{rootKey}] Недостаточно значений строки: trade_date.");
-            if (reader.TokenType is JsonTokenType.StartArray or JsonTokenType.StartObject)
-                SchemaMismatch($"[{rootKey}] trade_date должно быть скалярным значением.");
-            ExpectString(ref reader, out error);
-            if (error is not null)
-                throw new InvalidOperationException($"[{rootKey}] trade_date: {error}");
-
-            if (!reader.Read() || reader.TokenType == JsonTokenType.EndArray)
-                SchemaMismatch($"[{rootKey}] Недостаточно значений строки: trade_session_date.");
-            if (reader.TokenType is JsonTokenType.StartArray or JsonTokenType.StartObject)
-                SchemaMismatch(
-                    $"[{rootKey}] trade_session_date должно быть скалярным значением.");
-            string? sessionDate = ReadString(ref reader, out error);
-            if (error is not null)
-                throw new InvalidOperationException($"[{rootKey}] trade_session_date: {error}");
-
-            int columnIndex = MoexColumnSets.DataVersion.Length;
-            if (!TryRowEnd(
-                ref reader, ref columnIndex, MoexColumnSets.DataVersion.Length, out error))
-            {
-                SchemaMismatch($"[{rootKey}] {error}");
-            }
-
-            ReadAndExpect(ref reader, JsonTokenType.EndArray, "data", rootKey);
-            ReadTableObjectEnd(ref reader, rootKey);
+            ValidateStructure(foundColumns, foundData, rootKey);
 
             try
             {
@@ -812,26 +779,19 @@ internal static void RejectRow(
     // Регистрируем отказ ровно один раз до перемещения ридера.
     state.RecordSkipped(rowIndex, sourceTime, reason, columnIndex, columnName);
 
-        SkipRejectedRow(ref reader, rowDepth);
-    }
+    if (reader.TokenType == JsonTokenType.EndArray &&
+        reader.CurrentDepth == rowDepth)
+        return;
 
-    internal static void SkipRejectedRow(
-        ref Utf8JsonReader reader,
-        int rowDepth)
+    while (reader.Read())
     {
         if (reader.TokenType == JsonTokenType.EndArray &&
             reader.CurrentDepth == rowDepth)
             return;
-
-        while (reader.Read())
-        {
-            if (reader.TokenType == JsonTokenType.EndArray &&
-                reader.CurrentDepth == rowDepth)
-                return;
-        }
-
-        throw new JsonException("Не найден конец отклонённой строки.");
     }
+
+    throw new JsonException("Не найден конец отклонённой строки.");
+}
 
 
     internal static void AppendRow<
