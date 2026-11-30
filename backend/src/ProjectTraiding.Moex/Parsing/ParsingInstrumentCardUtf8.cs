@@ -11,6 +11,104 @@ namespace ProjectTraiding.Moex.Parsing
     {
         private const string RootKey = "securities";
 
+        private static void ReadNextCardValue(
+            ref Utf8JsonReader reader,
+            int rowIndex,
+            int columnIndex)
+        {
+            if (!reader.Read() || reader.TokenType == JsonTokenType.EndArray)
+            {
+                ParseHelpersUtf8.SchemaMismatch(
+                    $"[{RootKey}] Строка {rowIndex}, колонка {columnIndex}: " +
+                    "строка завершилась до ожидаемого значения.");
+            }
+
+            if (reader.TokenType is JsonTokenType.StartArray or JsonTokenType.StartObject)
+            {
+                ParseHelpersUtf8.SchemaMismatch(
+                    $"[{RootKey}] Строка {rowIndex}, колонка {columnIndex}: " +
+                    $"ожидалось скалярное значение, получено <{reader.TokenType}>.");
+            }
+        }
+
+        private static string? ReadNextNullableString(
+            ref Utf8JsonReader reader,
+            int rowIndex,
+            int columnIndex)
+        {
+            ReadNextCardValue(ref reader, rowIndex, columnIndex);
+            string? value = ParseHelpersUtf8.ReadString(ref reader, out string? error);
+            if (error is not null)
+            {
+                throw new InvalidOperationException(
+                    $"[{RootKey}] Строка {rowIndex}, колонка {columnIndex}: {error}");
+            }
+
+            return value;
+        }
+
+        private static int? ReadNextNullableInt(
+            ref Utf8JsonReader reader,
+            int rowIndex,
+            int columnIndex)
+        {
+            ReadNextCardValue(ref reader, rowIndex, columnIndex);
+            int? value = ParseHelpersUtf8.ReadInt(ref reader, out string? error);
+            if (error is not null)
+            {
+                throw new InvalidOperationException(
+                    $"[{RootKey}] Строка {rowIndex}, колонка {columnIndex}: {error}");
+            }
+
+            return value;
+        }
+
+        private static long? ReadNextNullableLong(
+            ref Utf8JsonReader reader,
+            int rowIndex,
+            int columnIndex)
+        {
+            ReadNextCardValue(ref reader, rowIndex, columnIndex);
+            long? value = ParseHelpersUtf8.ReadLong(ref reader, out string? error);
+            if (error is not null)
+            {
+                throw new InvalidOperationException(
+                    $"[{RootKey}] Строка {rowIndex}, колонка {columnIndex}: {error}");
+            }
+
+            return value;
+        }
+
+        private static double? ReadNextNullableDouble(
+            ref Utf8JsonReader reader,
+            int rowIndex,
+            int columnIndex)
+        {
+            ReadNextCardValue(ref reader, rowIndex, columnIndex);
+            double? value = ParseHelpersUtf8.ReadDouble(ref reader, out string? error);
+            if (error is not null)
+            {
+                throw new InvalidOperationException(
+                    $"[{RootKey}] Строка {rowIndex}, колонка {columnIndex}: {error}");
+            }
+
+            return value;
+        }
+
+        private static void ExpectRowEnd(
+            ref Utf8JsonReader reader,
+            int rowIndex,
+            int expectedColumnCount)
+        {
+            if (!reader.Read() || reader.TokenType != JsonTokenType.EndArray)
+            {
+                ParseHelpersUtf8.SchemaMismatch(
+                    $"[{RootKey}] Строка {rowIndex}, колонка {expectedColumnCount}: " +
+                    $"ожидался EndArray после {expectedColumnCount} значений, " +
+                    $"получено {reader.TokenType}.");
+            }
+        }
+
         public static List<StockInstrumentCardDTO> ParseStockCards(ReadOnlySpan<byte> jsonBytes)
         {
             List<StockInstrumentCardDTO> list = new();
@@ -77,22 +175,21 @@ namespace ProjectTraiding.Moex.Parsing
                         $"[{RootKey}] Ожидалась строка-массив в data, получено {reader.TokenType}.");
                 }
 
-                string? secId = ParseHelpersUtf8.ReadNextNullableString(ref reader, rowIndex, RootKey, 0);
-                string? boardId = ParseHelpersUtf8.ReadNextNullableString(ref reader, rowIndex, RootKey, 1);
-                string? shortName = ParseHelpersUtf8.ReadNextNullableString(ref reader, rowIndex, RootKey, 2);
-                int? lotSize = ParseHelpersUtf8.ReadNextNullableInt(ref reader, rowIndex, RootKey, 3);
-                string? status = ParseHelpersUtf8.ReadNextNullableString(ref reader, rowIndex, RootKey, 4);
-                int? decimals = ParseHelpersUtf8.ReadNextNullableInt(ref reader, rowIndex, RootKey, 5);
-                string? secName = ParseHelpersUtf8.ReadNextNullableString(ref reader, rowIndex, RootKey, 6);
-                double? minStep = ParseHelpersUtf8.ReadNextNullableDouble(ref reader, rowIndex, RootKey, 7);
-                long? issueSize = ParseHelpersUtf8.ReadNextNullableLong(ref reader, rowIndex, RootKey, 8);
-                string? isin = ParseHelpersUtf8.ReadNextNullableString(ref reader, rowIndex, RootKey, 9);
-                string? currency = ParseHelpersUtf8.ReadNextNullableString(ref reader, rowIndex, RootKey, 10);
-                string? secType = ParseHelpersUtf8.ReadNextNullableString(ref reader, rowIndex, RootKey, 11);
-                int? listLevel = ParseHelpersUtf8.ReadNextNullableInt(ref reader, rowIndex, RootKey, 12);
+                string? secId = ReadNextNullableString(ref reader, rowIndex, 0);
+                string? boardId = ReadNextNullableString(ref reader, rowIndex, 1);
+                string? shortName = ReadNextNullableString(ref reader, rowIndex, 2);
+                int? lotSize = ReadNextNullableInt(ref reader, rowIndex, 3);
+                string? status = ReadNextNullableString(ref reader, rowIndex, 4);
+                int? decimals = ReadNextNullableInt(ref reader, rowIndex, 5);
+                string? secName = ReadNextNullableString(ref reader, rowIndex, 6);
+                double? minStep = ReadNextNullableDouble(ref reader, rowIndex, 7);
+                long? issueSize = ReadNextNullableLong(ref reader, rowIndex, 8);
+                string? isin = ReadNextNullableString(ref reader, rowIndex, 9);
+                string? currency = ReadNextNullableString(ref reader, rowIndex, 10);
+                string? secType = ReadNextNullableString(ref reader, rowIndex, 11);
+                int? listLevel = ReadNextNullableInt(ref reader, rowIndex, 12);
 
-                ParseHelpersUtf8.ExpectRowEnd(
-                    ref reader, rowIndex, RootKey, MoexColumnSets.SecuritiesStock.Length);
+                ExpectRowEnd(ref reader, rowIndex, MoexColumnSets.SecuritiesStock.Length);
 
                 list.Add(new StockInstrumentCardDTO
                 {
@@ -186,25 +283,24 @@ namespace ProjectTraiding.Moex.Parsing
                         $"[{RootKey}] Ожидалась строка-массив в data, получено {reader.TokenType}.");
                 }
 
-                string? secId = ParseHelpersUtf8.ReadNextNullableString(ref reader, rowIndex, RootKey, 0);
-                string? boardId = ParseHelpersUtf8.ReadNextNullableString(ref reader, rowIndex, RootKey, 1);
-                string? shortName = ParseHelpersUtf8.ReadNextNullableString(ref reader, rowIndex, RootKey, 2);
-                string? secName = ParseHelpersUtf8.ReadNextNullableString(ref reader, rowIndex, RootKey, 3);
-                int? decimals = ParseHelpersUtf8.ReadNextNullableInt(ref reader, rowIndex, RootKey, 4);
-                double? minStep = ParseHelpersUtf8.ReadNextNullableDouble(ref reader, rowIndex, RootKey, 5);
-                string? lastTradeDate = ParseHelpersUtf8.ReadNextNullableString(ref reader, rowIndex, RootKey, 6);
-                string? lastDelDate = ParseHelpersUtf8.ReadNextNullableString(ref reader, rowIndex, RootKey, 7);
-                string? secType = ParseHelpersUtf8.ReadNextNullableString(ref reader, rowIndex, RootKey, 8);
-                string? assetCode = ParseHelpersUtf8.ReadNextNullableString(ref reader, rowIndex, RootKey, 9);
-                int? lotVolume = ParseHelpersUtf8.ReadNextNullableInt(ref reader, rowIndex, RootKey, 10);
-                double? initialMargin = ParseHelpersUtf8.ReadNextNullableDouble(ref reader, rowIndex, RootKey, 11);
-                double? highLimit = ParseHelpersUtf8.ReadNextNullableDouble(ref reader, rowIndex, RootKey, 12);
-                double? lowLimit = ParseHelpersUtf8.ReadNextNullableDouble(ref reader, rowIndex, RootKey, 13);
-                double? stepPrice = ParseHelpersUtf8.ReadNextNullableDouble(ref reader, rowIndex, RootKey, 14);
-                double? buySellFee = ParseHelpersUtf8.ReadNextNullableDouble(ref reader, rowIndex, RootKey, 15);
+                string? secId = ReadNextNullableString(ref reader, rowIndex, 0);
+                string? boardId = ReadNextNullableString(ref reader, rowIndex, 1);
+                string? shortName = ReadNextNullableString(ref reader, rowIndex, 2);
+                string? secName = ReadNextNullableString(ref reader, rowIndex, 3);
+                int? decimals = ReadNextNullableInt(ref reader, rowIndex, 4);
+                double? minStep = ReadNextNullableDouble(ref reader, rowIndex, 5);
+                string? lastTradeDate = ReadNextNullableString(ref reader, rowIndex, 6);
+                string? lastDelDate = ReadNextNullableString(ref reader, rowIndex, 7);
+                string? secType = ReadNextNullableString(ref reader, rowIndex, 8);
+                string? assetCode = ReadNextNullableString(ref reader, rowIndex, 9);
+                int? lotVolume = ReadNextNullableInt(ref reader, rowIndex, 10);
+                double? initialMargin = ReadNextNullableDouble(ref reader, rowIndex, 11);
+                double? highLimit = ReadNextNullableDouble(ref reader, rowIndex, 12);
+                double? lowLimit = ReadNextNullableDouble(ref reader, rowIndex, 13);
+                double? stepPrice = ReadNextNullableDouble(ref reader, rowIndex, 14);
+                double? buySellFee = ReadNextNullableDouble(ref reader, rowIndex, 15);
 
-                ParseHelpersUtf8.ExpectRowEnd(
-                    ref reader, rowIndex, RootKey, MoexColumnSets.SecuritiesFutures.Length);
+                ExpectRowEnd(ref reader, rowIndex, MoexColumnSets.SecuritiesFutures.Length);
 
                 list.Add(new FuturesInstrumentCardDTO
                 {
