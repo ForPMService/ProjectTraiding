@@ -32,12 +32,6 @@ namespace ProjectTraiding.Moex.Clients
         private const string FuturesPrefix =
             "/engines/futures/markets/forts/boards/RFUD/securities/";
 
-        // Перечень колонок блока версии данных постоянен: собирать его на каждом опросе
-        // значило бы создавать массив имён, раскодировать каждое из двоичного представления
-        // и склеивать результат — на каждый инструмент, на каждом обороте.
-        private static readonly string DataVersionColumnsParam =
-            MoexColumnSets.DataVersionColumnsParam;
-
         // Набор параметров запроса стакана постоянен и не зависит от вызова: собирать
         // одинаковый словарь на каждый опрос каждого инструмента незачем.
         //
@@ -48,9 +42,8 @@ namespace ProjectTraiding.Moex.Clients
         private static readonly Dictionary<string, string> OrderbookQueryParams = new()
         {
             ["iss.meta"] = "off",
-            ["iss.only"] = "orderbook,dataversion",
+            ["iss.only"] = "orderbook",
             ["orderbook.columns"] = MoexColumnSets.OrderbookColumnsParam,
-            ["dataversion.columns"] = DataVersionColumnsParam,
         };
 
         // Набор параметров запроса сделок постоянен, пока не задан номер сделки: он
@@ -67,9 +60,8 @@ namespace ProjectTraiding.Moex.Clients
             new()
             {
                 ["iss.meta"] = "off",
-                ["iss.only"] = "trades,dataversion",
+                ["iss.only"] = "trades",
                 ["trades.columns"] = columnsParam,
-                ["dataversion.columns"] = DataVersionColumnsParam,
             };
 
         private readonly MoexOptions _options;
@@ -118,9 +110,8 @@ namespace ProjectTraiding.Moex.Clients
                 }
 
                 queryParams.TryAdd("iss.meta", "off");
-                queryParams.TryAdd("iss.only", "trades,dataversion");
+                queryParams.TryAdd("iss.only", "trades");
                 queryParams.TryAdd("trades.columns", MoexColumnSets.TradesStockColumnsParam);
-                queryParams.TryAdd("dataversion.columns", DataVersionColumnsParam);
             }
 
             string endpoint = BuildEndpoint(MoexMarkets.Stock, ticker, "/trades.json");
@@ -151,9 +142,8 @@ namespace ProjectTraiding.Moex.Clients
                     queryParams["next_trade"] = "1";
                 }
                 queryParams.TryAdd("iss.meta", "off");
-                queryParams.TryAdd("iss.only", "trades,dataversion");
+                queryParams.TryAdd("iss.only", "trades");
                 queryParams.TryAdd("trades.columns", MoexColumnSets.TradesFuturesColumnsParam);
-                queryParams.TryAdd("dataversion.columns", DataVersionColumnsParam);
             }
 
             string endpoint = BuildEndpoint(MoexMarkets.Futures, ticker, "/trades.json");

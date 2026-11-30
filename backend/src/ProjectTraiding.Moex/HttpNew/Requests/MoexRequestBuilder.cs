@@ -16,24 +16,23 @@ public static class MoexRequestBuilder
     private static readonly IReadOnlyDictionary<string, string> TradesStockDefaults =
         new ReadOnlyDictionary<string, string>(
             AddTradesDefaults(
-                new Dictionary<string, string>(4),
+                new Dictionary<string, string>(3),
                 MoexColumnSets.TradesStockColumnsParam));
 
     private static readonly IReadOnlyDictionary<string, string> TradesFuturesDefaults =
         new ReadOnlyDictionary<string, string>(
             AddTradesDefaults(
-                new Dictionary<string, string>(4),
+                new Dictionary<string, string>(3),
                 MoexColumnSets.TradesFuturesColumnsParam));
 
-    /// <summary>Постоянные параметры штатного запроса стакана с версией данных.</summary>
+    /// <summary>Постоянные параметры штатного запроса стакана.</summary>
     /// <remarks>Набор создан один раз и защищён read-only обёрткой; изменять его нельзя.</remarks>
     public static IReadOnlyDictionary<string, string> OrderbookQueryParams { get; } =
-        new ReadOnlyDictionary<string, string>(new Dictionary<string, string>(4)
+        new ReadOnlyDictionary<string, string>(new Dictionary<string, string>(3)
         {
             ["iss.meta"] = "off",
-            ["iss.only"] = "orderbook,dataversion",
+            ["iss.only"] = "orderbook",
             ["orderbook.columns"] = MoexColumnSets.OrderbookColumnsParam,
-            ["dataversion.columns"] = MoexColumnSets.DataVersionColumnsParam,
         });
 
     /// <summary>Постоянные параметры диагностического снимка securities одного инструмента.</summary>
@@ -300,9 +299,8 @@ public static class MoexRequestBuilder
         string columnsParam)
     {
         query.TryAdd("iss.meta", "off");
-        query.TryAdd("iss.only", "trades,dataversion");
+        query.TryAdd("iss.only", "trades");
         query.TryAdd("trades.columns", columnsParam);
-        query.TryAdd("dataversion.columns", MoexColumnSets.DataVersionColumnsParam);
         return query;
     }
 

@@ -32,6 +32,7 @@ internal static class TradesParser
         int? decimals = null;
         string? tradingSession = null;
         DateOnly? tradeDate = null;
+        DateOnly? tradeSessionDate = null;
 
         if (!(ParseHelpersUtf8.TryNextLong(ref reader, ref columnIndex, out tradeNo, out error)
             && ParseHelpersUtf8.TryNextTime(ref reader, ref columnIndex, out tradeTime, out error)
@@ -46,7 +47,7 @@ internal static class TradesParser
             && ParseHelpersUtf8.TryNextInt(ref reader, ref columnIndex, out decimals, out error)
             && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out tradingSession, out error)
             && ParseHelpersUtf8.TryNextDate(ref reader, ref columnIndex, out tradeDate, out error)
-            && ParseHelpersUtf8.TryNextStringToken(ref reader, ref columnIndex, out error)))
+            && ParseHelpersUtf8.TryNextDate(ref reader, ref columnIndex, out tradeSessionDate, out error)))
         {
             if (tradeDate.HasValue && tradeTime.HasValue)
                 sourceTime = tradeDate.Value.ToDateTime(tradeTime.Value, DateTimeKind.Unspecified);
@@ -56,6 +57,13 @@ internal static class TradesParser
         sourceTime = tradeDate!.Value.ToDateTime(tradeTime!.Value, DateTimeKind.Unspecified);
         if (!ParseHelpersUtf8.TryRowEnd(ref reader, ref columnIndex, columnCount, out error))
             return false;
+        int tradeSessionDateDays = tradeSessionDate!.Value.DayNumber
+            - DateOnly.FromDateTime(DateTime.UnixEpoch).DayNumber;
+        if (tradeSessionDateDays < 0 || tradeSessionDateDays > 65535)
+        {
+            error = "TRADE_SESSION_DATE не представима типом ClickHouse Date.";
+            return false;
+        }
         if (string.IsNullOrWhiteSpace(secId))
         {
             error = "Запись сделок отвергнута: secid пуст.";
@@ -85,6 +93,7 @@ internal static class TradesParser
             BuySell = buySell,
             Decimals = decimals,
             TradingSession = tradingSession,
+            TradeSessionDate = (uint)tradeSessionDateDays,
             Systime = systime,
         };
         return true;
@@ -107,6 +116,7 @@ internal static class TradesParser
         long? tradeNo = null;
         string? boardName = null;
         DateOnly? tradeDate = null;
+        DateOnly? tradeSessionDate = null;
         TimeOnly? tradeTime = null;
         double? price = null;
         long? quantity = null;
@@ -128,7 +138,7 @@ internal static class TradesParser
             && ParseHelpersUtf8.TryNextLong(ref reader, ref columnIndex, out openPosition, out error)
             && ParseHelpersUtf8.TryNextInt(ref reader, ref columnIndex, out offMarketDeal, out error)
             && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out buySell, out error)
-            && ParseHelpersUtf8.TryNextStringToken(ref reader, ref columnIndex, out error)))
+            && ParseHelpersUtf8.TryNextDate(ref reader, ref columnIndex, out tradeSessionDate, out error)))
         {
             if (tradeDate.HasValue && tradeTime.HasValue)
                 sourceTime = tradeDate.Value.ToDateTime(tradeTime.Value, DateTimeKind.Unspecified);
@@ -138,6 +148,13 @@ internal static class TradesParser
         sourceTime = tradeDate!.Value.ToDateTime(tradeTime!.Value, DateTimeKind.Unspecified);
         if (!ParseHelpersUtf8.TryRowEnd(ref reader, ref columnIndex, columnCount, out error))
             return false;
+        int tradeSessionDateDays = tradeSessionDate!.Value.DayNumber
+            - DateOnly.FromDateTime(DateTime.UnixEpoch).DayNumber;
+        if (tradeSessionDateDays < 0 || tradeSessionDateDays > 65535)
+        {
+            error = "TRADE_SESSION_DATE не представима типом ClickHouse Date.";
+            return false;
+        }
         if (string.IsNullOrWhiteSpace(secId))
         {
             error = "Запись сделок отвергнута: secid пуст.";
@@ -166,6 +183,7 @@ internal static class TradesParser
             OpenPosition = openPosition,
             OffMarketDeal = offMarketDeal,
             BuySell = buySell,
+            TradeSessionDate = (uint)tradeSessionDateDays,
             Systime = systime,
         };
         return true;
