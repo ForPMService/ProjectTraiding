@@ -11,7 +11,6 @@ using ProjectTraiding.Moex.DataFormats;
 using ProjectTraiding.Moex.Infrastructure.Buffers;
 using ProjectTraiding.Moex.Infrastructure.Telemetry;
 using ProjectTraiding.Moex.HttpNew.Clients;
-using ProjectTraiding.Moex.HttpNew.Requests;
 using ProjectTraiding.Moex.Options;
 using ProjectTraiding.Moex.Pagination;
 using ProjectTraiding.Moex.Parsing.Errors;
@@ -21,24 +20,21 @@ using ProjectTraiding.Moex.StorageBase.ClickHouse;
 
 namespace ProjectTraiding.Moex.Series;
 
-public sealed class MoexHistoryPageReader
+public sealed class MoexPageReader
 {
     private const int FixedPageSize = 500;
 
-    private readonly MoexHttpAlgClient _client;
     private readonly MoexHttpClient _httpClient;
     private readonly MoexOptions _options;
-    private readonly ILogger<MoexHistoryPageReader> _logger;
+    private readonly ILogger<MoexPageReader> _logger;
 
-    internal delegate ValueTask BetweenHistoryPages(CancellationToken cancellationToken);
+    internal delegate ValueTask BetweenPages(CancellationToken cancellationToken);
 
-    public MoexHistoryPageReader(
-        MoexHttpAlgClient client,
+    public MoexPageReader(
         MoexHttpClient httpClient,
         IOptions<MoexOptions> options,
-        ILogger<MoexHistoryPageReader> logger)
+        ILogger<MoexPageReader> logger)
     {
-        _client = client;
         _httpClient = httpClient;
         _options = options.Value;
         _logger = logger;
@@ -66,38 +62,81 @@ public sealed class MoexHistoryPageReader
 
     internal async Task ReadPagesAsync<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TRow>(
-        MoexSeriesSpec spec, PaginationKind pagination, string secId, string? boardId,
-        DateOnly from, DateOnly till,
+        string method,
+        IReadOnlyDictionary<string, string> query,
+        string rootKey,
+        ImmutableArray<string> inputColumns,
+        PaginationKind pagination,
+        (DateOnly From, DateOnly Till)? dayRange,
+        string secId,
         MoexOperationTags operationTags,
         ProtobufBatchWriter<TRow> writer, ProtobufBatchWriter<CandleRow>? candleWriter,
         DateTime? lastSourceTime, uint ingestPriority, List<CandleRow>? acceptedCandles,
-        HistoricalReadState state, Action? beforeRequest, BetweenHistoryPages? afterPage,
+        MoexReadState state, Action? beforeRequest, BetweenPages? afterPage,
         CancellationToken cancellationToken)
         where TRow : struct
     {
-        if (spec.InputColumns != ColumnsFor(writer))
-            throw new ArgumentException("Декларация серии не соответствует типу строки.", nameof(spec));
+        if (inputColumns != ColumnsFor(writer))
+            throw new ArgumentException(
+                "Схема ответа не соответствует типу строки.", nameof(inputColumns));
 
-        string? normalizedBoardId = boardId is null
-            ? null
-            : spec.Market == "stock" ? boardId.ToLowerInvariant() : boardId.ToUpperInvariant();
-        string method = MoexRequestBuilder.CreateSeriesMethod(spec, secId, normalizedBoardId);
-        Dictionary<string, string> query = MoexRequestBuilder.CreateHistoryQuery(spec, from, till);
+        Dictionary<string, string>? writableQuery =
+            pagination == PaginationKind.None
+                ? null
+                : query as Dictionary<string, string>
+                    ?? throw new ArgumentException(
+                        "Пагинация требует изменяемых параметров запроса.",
+                        nameof(query));
+
+        bool daySplit = pagination == PaginationKind.DaySplit;
+        DateOnly day = default;
+        DateOnly till = default;
+        if (daySplit)
+        {
+            if (dayRange is null)
+                throw new ArgumentException(
+                    "Для дневной пагинации требуется диапазон дат.", nameof(dayRange));
+
+            day = dayRange.Value.From;
+            till = dayRange.Value.Till;
+            if (day > till)
+                throw new ArgumentOutOfRangeException(nameof(dayRange));
+        }
+        else if (dayRange is not null)
+        {
+            throw new ArgumentException(
+                "Для этого режима пагинации диапазон дат должен отсутствовать.", nameof(dayRange));
+        }
+
+        string clientName = operationTags.Flow switch
+        {
+            MoexFlows.History => MoexHttpClientNames.History,
+            MoexFlows.Realtime => MoexHttpClientNames.Realtime,
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(operationTags),
+                operationTags.Flow,
+                "Неизвестный поток MOEX."),
+        };
+
         int start = 0;
         int pages = 0;
         int totalRows = 0;
-        DateOnly day = from;
-        bool daySplit = pagination == PaginationKind.DaySplit;
         bool readCursor = pagination == PaginationKind.Cursor;
 
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            DateOnly pageFrom = daySplit ? day : from;
-            DateOnly pageTill = daySplit ? day : till;
-            string pagePosition = daySplit
-                ? "date=" + FormatDate(day)
-                : "start=" + start.ToString(CultureInfo.InvariantCulture);
+            query.TryGetValue("from", out string? pageFrom);
+            query.TryGetValue("till", out string? pageTill);
+            string pagePosition = pagination switch
+            {
+                PaginationKind.Cursor or PaginationKind.FixedPage =>
+                    "start=" + start.ToString(CultureInfo.InvariantCulture),
+                PaginationKind.DaySplit => "date=" + FormatDate(day),
+                PaginationKind.None => "none",
+                _ => throw new NotSupportedException(
+                    $"Неизвестный тип пагинации {pagination}."),
+            };
             state.BeginPage(method, pageFrom, pageTill, pagePosition);
             beforeRequest?.Invoke();
 
@@ -106,8 +145,9 @@ public sealed class MoexHistoryPageReader
             try
             {
                 (int SourceRows, PaginationCursorDTO Cursor) page = await ReadPageAsync(
-                    method, query, secId, operationTags, state, spec, readCursor, writer, candleWriter,
-                    lastSourceTime, ingestPriority, acceptedCandles, cancellationToken);
+                    clientName, method, query, rootKey, inputColumns, secId, operationTags,
+                    state, readCursor, writer, candleWriter, lastSourceTime, ingestPriority,
+                    acceptedCandles, cancellationToken);
                 sourceRows = page.SourceRows;
                 cursor = page.Cursor;
             }
@@ -136,15 +176,16 @@ public sealed class MoexHistoryPageReader
                 method);
             if (hasNext)
             {
+                Dictionary<string, string> mutableQuery = writableQuery!;
                 if (daySplit)
                 {
                     string date = FormatDate(day);
-                    query["from"] = date;
-                    query["till"] = date;
+                    mutableQuery["from"] = date;
+                    mutableQuery["till"] = date;
                 }
                 else
                 {
-                    query["start"] = start.ToString(CultureInfo.InvariantCulture);
+                    mutableQuery["start"] = start.ToString(CultureInfo.InvariantCulture);
                 }
             }
 
@@ -153,7 +194,9 @@ public sealed class MoexHistoryPageReader
                 await afterPage(cancellationToken);
             if (!hasNext)
             {
-                MoexLogMessages.PaginationStopped(_logger, method, "range_exhausted", pages, totalRows);
+                if (pagination != PaginationKind.None)
+                    MoexLogMessages.PaginationStopped(
+                        _logger, method, "range_exhausted", pages, totalRows);
                 break;
             }
         }
@@ -161,8 +204,10 @@ public sealed class MoexHistoryPageReader
 
     private async Task<(int SourceRows, PaginationCursorDTO Cursor)> ReadPageAsync<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TRow>(
-        string method, Dictionary<string, string> query, string secId, MoexOperationTags operationTags,
-        HistoricalReadState state, MoexSeriesSpec spec, bool readCursor, ProtobufBatchWriter<TRow> writer,
+        string clientName, string method, IReadOnlyDictionary<string, string> query,
+        string rootKey, ImmutableArray<string> inputColumns, string secId,
+        MoexOperationTags operationTags, MoexReadState state, bool readCursor,
+        ProtobufBatchWriter<TRow> writer,
         ProtobufBatchWriter<CandleRow>? candleWriter, DateTime? lastSourceTime, uint ingestPriority,
         List<CandleRow>? acceptedCandles, CancellationToken cancellationToken)
         where TRow : struct
@@ -170,24 +215,20 @@ public sealed class MoexHistoryPageReader
         long pageStart = Stopwatch.GetTimestamp();
         bool parserStarted = false;
         bool parseSucceeded = false;
-        using Activity? pageActivity = MoexTelemetry.ActivitySource.StartActivity("moex.history.fetch");
+        string activityName = operationTags.Flow == MoexFlows.History
+            ? "moex.history.fetch"
+            : "moex.realtime.fetch";
+        using Activity? pageActivity = MoexTelemetry.ActivitySource.StartActivity(activityName);
         pageActivity?.SetTag(MoexTelemetryAttributes.Source, operationTags.Source);
         pageActivity?.SetTag(MoexTelemetryAttributes.DataKind, operationTags.DataKind);
         pageActivity?.SetTag(MoexTelemetryAttributes.Market, operationTags.Market);
         try
         {
-            using RentedBuffer body = operationTags.Flow switch
-            {
-                MoexFlows.History => await _httpClient.GetAsync(
-                    MoexHttpClientNames.History, method, query, cancellationToken),
-                MoexFlows.Realtime => await ReadRealtimeBodyAsync(
-                    method, query, operationTags.Flow, cancellationToken),
-                _ => throw new ArgumentOutOfRangeException(
-                    nameof(operationTags), operationTags.Flow, "Неизвестный поток MOEX."),
-            };
+            using RentedBuffer body = await _httpClient.GetAsync(
+                clientName, method, query, cancellationToken);
             parserStarted = true;
             (int SourceRows, PaginationCursorDTO Cursor) result = ParsePage(
-                body.Span, spec, readCursor, secId, writer, candleWriter,
+                body.Span, rootKey, inputColumns, readCursor, secId, writer, candleWriter,
                 lastSourceTime, ingestPriority, acceptedCandles, state);
             parseSucceeded = true;
             state.LastPageElapsed = Stopwatch.GetElapsedTime(pageStart);
@@ -235,13 +276,14 @@ public sealed class MoexHistoryPageReader
 
     private static (int SourceRows, PaginationCursorDTO Cursor) ParsePage<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TRow>(
-        ReadOnlySpan<byte> body, MoexSeriesSpec spec, bool readCursor, string secId, ProtobufBatchWriter<TRow> writer,
+        ReadOnlySpan<byte> body, string rootKey, ImmutableArray<string> inputColumns,
+        bool readCursor, string secId, ProtobufBatchWriter<TRow> writer,
         ProtobufBatchWriter<CandleRow>? candleWriter, DateTime? lastSourceTime, uint ingestPriority,
-        List<CandleRow>? acceptedCandles, HistoricalReadState state)
+        List<CandleRow>? acceptedCandles, MoexReadState state)
         where TRow : struct
     {
         Utf8JsonReader reader = new(body);
-        ParseHelpersUtf8.ReadAndExpect(ref reader, JsonTokenType.StartObject, "объект ответа", spec.RootKey);
+        ParseHelpersUtf8.ReadAndExpect(ref reader, JsonTokenType.StartObject, "объект ответа", rootKey);
         bool foundColumns = false;
         bool foundData = false;
         int sourceRows = 0;
@@ -254,10 +296,10 @@ public sealed class MoexHistoryPageReader
             if (reader.TokenType != JsonTokenType.PropertyName)
                 continue;
 
-            if (reader.ValueTextEquals(spec.RootKey))
+            if (reader.ValueTextEquals(rootKey))
             {
                 ParseHelpersUtf8.ReadAndExpect(
-                    ref reader, JsonTokenType.StartObject, spec.RootKey, spec.RootKey);
+                    ref reader, JsonTokenType.StartObject, rootKey, rootKey);
                 while (reader.Read())
                 {
                     if (reader.TokenType == JsonTokenType.EndObject)
@@ -269,13 +311,13 @@ public sealed class MoexHistoryPageReader
                     {
                         foundColumns = true;
                         ParseHelpersUtf8.ValidateInputColumnsUtf8(
-                            ref reader, spec.InputColumns, spec.RootKey);
+                            ref reader, inputColumns, rootKey);
                     }
                     else if (reader.ValueTextEquals("data"u8) && foundColumns)
                     {
                         foundData = true;
                         sourceRows = ReadDataRows(
-                            ref reader, spec, secId, writer, candleWriter, lastSourceTime,
+                            ref reader, rootKey, inputColumns, secId, writer, candleWriter, lastSourceTime,
                             ingestPriority, acceptedCandles, state);
                     }
                     else
@@ -294,19 +336,20 @@ public sealed class MoexHistoryPageReader
             }
         }
 
-        ParseHelpersUtf8.ValidateStructure(foundColumns, foundData, spec.RootKey);
+        ParseHelpersUtf8.ValidateStructure(foundColumns, foundData, rootKey);
         return (sourceRows, cursor);
     }
 
     private static int ReadDataRows<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TRow>(
-        ref Utf8JsonReader reader, MoexSeriesSpec spec, string secId, ProtobufBatchWriter<TRow> writer,
+        ref Utf8JsonReader reader, string rootKey, ImmutableArray<string> inputColumns,
+        string secId, ProtobufBatchWriter<TRow> writer,
         ProtobufBatchWriter<CandleRow>? candleWriter, DateTime? lastSourceTime, uint ingestPriority,
-        List<CandleRow>? acceptedCandles, HistoricalReadState state)
+        List<CandleRow>? acceptedCandles, MoexReadState state)
         where TRow : struct
     {
-        ImmutableArray<string> columns = spec.InputColumns;
-        ParseHelpersUtf8.ReadAndExpect(ref reader, JsonTokenType.StartArray, "data", spec.RootKey);
+        ImmutableArray<string> columns = inputColumns;
+        ParseHelpersUtf8.ReadAndExpect(ref reader, JsonTokenType.StartArray, "data", rootKey);
 
         int rowIndex = 0;
         for (; reader.Read() && reader.TokenType != JsonTokenType.EndArray; rowIndex++)
@@ -413,18 +456,6 @@ public sealed class MoexHistoryPageReader
         return rowIndex;
     }
 
-    private async Task<RentedBuffer> ReadRealtimeBodyAsync(
-        string method,
-        Dictionary<string, string> query,
-        string flow,
-        CancellationToken cancellationToken)
-    {
-        using HttpResponseMessage response = await _client.SendRequestAsync(
-            method, query, cancellationToken, flow);
-        return await RentedBuffer.RentFromResponseAsync(
-            response, _options.BodyReadTimeout, method, cancellationToken);
-    }
-
     private static bool IsNew(DateTime? sourceTime, DateTime? lastSourceTime)
         => lastSourceTime is not DateTime last || sourceTime is not DateTime time || time > last;
 
@@ -448,7 +479,7 @@ public sealed class MoexHistoryPageReader
         acceptedCandles?.Add(candle);
     }
 
-    private void RecordPageMetrics(MoexOperationTags operationTags, HistoricalReadState state)
+    private void RecordPageMetrics(MoexOperationTags operationTags, MoexReadState state)
     {
         MoexMetrics.PagesReceived.Add(
             1,

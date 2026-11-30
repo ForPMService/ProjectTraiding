@@ -26,7 +26,7 @@ public static class MoexAlgopackCurrentDayServiceCollectionExtensions
         int batchSize = configuration.GetValue<int>("ClickHouse:CandlesBatchSize", 10000);
         services.AddHostedService(sp => new AlgopackCurrentDayService(
             sp.GetRequiredService<MoexReceiverInstrumentReader>(),
-            sp.GetRequiredService<MoexHistoryPageReader>(),
+            sp.GetRequiredService<MoexPageReader>(),
             sp.GetRequiredService<ClickHouseInsertExecutor>(),
             sp.GetRequiredService<StreamCursorWriter>(),
             sp.GetRequiredService<FutoiSubjectReader>(),

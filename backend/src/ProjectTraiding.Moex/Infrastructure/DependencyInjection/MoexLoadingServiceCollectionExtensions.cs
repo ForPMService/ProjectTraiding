@@ -39,10 +39,10 @@ namespace ProjectTraiding.Moex.Infrastructure.DependencyInjection
             services.AddTransient<ProjectTraiding.Moex.Deletion.InstrumentDataDeletionRunner>();
             services.AddTransient<FutoiSubjectReader>();
             services.AddTransient<ProjectTraiding.Moex.Loading.Planning.MoexLoadPlanner>();
-            services.AddTransient<MoexHistoryPageReader>();
+            services.AddTransient<MoexPageReader>();
 
             services.AddScoped(sp => new SpecLoadHandler(
-                sp.GetRequiredService<MoexHistoryPageReader>(),
+                sp.GetRequiredService<MoexPageReader>(),
                 sp.GetRequiredService<SeriesRangeDeleter>(),
                 sp.GetRequiredService<ClickHouseInsertExecutor>(),
                 sp.GetRequiredService<ILogger<SpecLoadHandler>>(),

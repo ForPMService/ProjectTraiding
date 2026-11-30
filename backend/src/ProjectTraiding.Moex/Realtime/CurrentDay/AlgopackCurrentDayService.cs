@@ -5,6 +5,7 @@ using System.Diagnostics.CodeAnalysis;
 using ProjectTraiding.Moex.Clients;
 using ProjectTraiding.Moex.Infrastructure;
 using ProjectTraiding.Moex.Infrastructure.Telemetry;
+using ProjectTraiding.Moex.HttpNew.Requests;
 using ProjectTraiding.Moex.Options;
 using ProjectTraiding.Moex.Realtime.Receiver;
 using ProjectTraiding.Moex.Realtime.Subscriptions;
@@ -17,9 +18,9 @@ using Wolverine;
 namespace ProjectTraiding.Moex.Realtime.CurrentDay;
 
 /// <summary>
-/// Периодически дочитывает сегодняшний московский день для рядов ALGOPACK по общему
-/// списку подписок. Каждый вид данных имеет собственный срок запуска, а высокая отметка
-/// ряда не даёт повторно отправлять в ClickHouse уже записанную часть дня.
+/// Периодически получает последние публикации TradeStats, OBStats, OrderStats и FUTOI,
+/// а Hi2 и MegaAlerts читает курсором по общему списку подписок. Каждый вид данных имеет
+/// собственный срок запуска, а высокая отметка ряда предотвращает повторную запись данных.
 /// </summary>
 public sealed class AlgopackCurrentDayService : BackgroundService
 {
@@ -44,7 +45,7 @@ public sealed class AlgopackCurrentDayService : BackgroundService
     ];
 
     private readonly MoexReceiverInstrumentReader _instrumentReader;
-    private readonly MoexHistoryPageReader _pageReader;
+    private readonly MoexPageReader _pageReader;
     private readonly ClickHouseInsertExecutor _executor;
     private readonly StreamCursorWriter _cursorWriter;
     private readonly FutoiSubjectReader _futoiSubjectReader;
@@ -60,7 +61,7 @@ public sealed class AlgopackCurrentDayService : BackgroundService
 
     public AlgopackCurrentDayService(
         MoexReceiverInstrumentReader instrumentReader,
-        MoexHistoryPageReader pageReader,
+        MoexPageReader pageReader,
         ClickHouseInsertExecutor executor,
         StreamCursorWriter cursorWriter,
         FutoiSubjectReader futoiSubjectReader,
@@ -315,6 +316,15 @@ public sealed class AlgopackCurrentDayService : BackgroundService
             telemetryDataKind,
             market,
             MoexFlows.Realtime);
+        bool latest = spec.DataKind is
+            "tradestats" or "obstats" or "orderstats" or "futoi";
+        PaginationKind pagination = latest
+            ? PaginationKind.None
+            : spec.Pagination;
+        string method = MoexRequestBuilder.CreateSeriesMethod(spec, secid);
+        IReadOnlyDictionary<string, string> query = latest
+            ? MoexRequestBuilder.CreateLatestQuery(spec, today)
+            : MoexRequestBuilder.CreateHistoryQuery(spec, today, today);
 
         using Activity? pollActivity =
             MoexTelemetry.ActivitySource.StartActivity("moex.realtime.instrument.poll");
@@ -335,10 +345,12 @@ public sealed class AlgopackCurrentDayService : BackgroundService
                     candleInsertContext);
                 await ProcessTradeStatsInstrumentAsync(
                     spec,
+                    method,
+                    query,
+                    pagination,
                     secid,
                     market,
                     boardId,
-                    today,
                     lastSourceTime,
                     statsWriter,
                     candleWriter,
@@ -356,10 +368,12 @@ public sealed class AlgopackCurrentDayService : BackgroundService
                     candleInsertContext);
                 await ProcessTradeStatsInstrumentAsync(
                     spec,
+                    method,
+                    query,
+                    pagination,
                     secid,
                     market,
                     boardId,
-                    today,
                     lastSourceTime,
                     statsWriter,
                     candleWriter,
@@ -369,36 +383,36 @@ public sealed class AlgopackCurrentDayService : BackgroundService
             else
             {
                 if (spec.DataKind == "obstats" && market == StockMarket)
-                    await ProcessHistoricalInstrumentAsync<ObStatsStockRow>(spec, secid, market, boardId,
-                        today, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
+                    await ProcessHistoricalInstrumentAsync<ObStatsStockRow>(spec, method, query, pagination,
+                        secid, market, boardId, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
                         operationTags, ct);
                 else if (spec.DataKind == "obstats" && market == FuturesMarket)
-                    await ProcessHistoricalInstrumentAsync<ObStatsFuturesRow>(spec, secid, market, boardId,
-                        today, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
+                    await ProcessHistoricalInstrumentAsync<ObStatsFuturesRow>(spec, method, query, pagination,
+                        secid, market, boardId, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
                         operationTags, ct);
                 else if (spec.DataKind == "orderstats" && market == StockMarket)
-                    await ProcessHistoricalInstrumentAsync<OrderStatsStockRow>(spec, secid, market, boardId,
-                        today, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
+                    await ProcessHistoricalInstrumentAsync<OrderStatsStockRow>(spec, method, query, pagination,
+                        secid, market, boardId, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
                         operationTags, ct);
                 else if (spec.DataKind == "futoi" && market == FuturesMarket)
-                    await ProcessHistoricalInstrumentAsync<FutoiRow>(spec, secid, market, boardId,
-                        today, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
+                    await ProcessHistoricalInstrumentAsync<FutoiRow>(spec, method, query, pagination,
+                        secid, market, boardId, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
                         operationTags, ct);
                 else if (spec.DataKind == "hi2" && market == StockMarket)
-                    await ProcessHistoricalInstrumentAsync<Hi2StockRow>(spec, secid, market, boardId,
-                        today, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
+                    await ProcessHistoricalInstrumentAsync<Hi2StockRow>(spec, method, query, pagination,
+                        secid, market, boardId, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
                         operationTags, ct);
                 else if (spec.DataKind == "hi2" && market == FuturesMarket)
-                    await ProcessHistoricalInstrumentAsync<Hi2FuturesRow>(spec, secid, market, boardId,
-                        today, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
+                    await ProcessHistoricalInstrumentAsync<Hi2FuturesRow>(spec, method, query, pagination,
+                        secid, market, boardId, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
                         operationTags, ct);
                 else if (spec.DataKind == "mega_alerts" && market == StockMarket)
-                    await ProcessHistoricalInstrumentAsync<MegaAlertsStockRow>(spec, secid, market, boardId,
-                        today, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
+                    await ProcessHistoricalInstrumentAsync<MegaAlertsStockRow>(spec, method, query, pagination,
+                        secid, market, boardId, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
                         operationTags, ct);
                 else if (spec.DataKind == "mega_alerts" && market == FuturesMarket)
-                    await ProcessHistoricalInstrumentAsync<MegaAlertsFuturesRow>(spec, secid, market, boardId,
-                        today, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
+                    await ProcessHistoricalInstrumentAsync<MegaAlertsFuturesRow>(spec, method, query, pagination,
+                        secid, market, boardId, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
                         operationTags, ct);
                 else
                     throw new InvalidOperationException(
@@ -425,10 +439,12 @@ public sealed class AlgopackCurrentDayService : BackgroundService
     private async Task ProcessTradeStatsInstrumentAsync<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TRow>(
         MoexSeriesSpec spec,
+        string method,
+        IReadOnlyDictionary<string, string> query,
+        PaginationKind pagination,
         string secid,
         string market,
         string boardId,
-        DateOnly today,
         DateTime? lastSourceTime,
         ProtobufBatchWriter<TRow> statsWriter,
         ProtobufBatchWriter<CandleRow> candleWriter,
@@ -441,7 +457,7 @@ public sealed class AlgopackCurrentDayService : BackgroundService
         IMessageBus? messageBus = null;
         bool messageBusUnavailable = false;
         bool betweenPageFailure = false;
-        HistoricalReadState state = new(_logger, operationTags, secid, lastSourceTime);
+        MoexReadState state = new(_logger, operationTags, secid, lastSourceTime);
         Exception? fetchFailure = null;
         long rowsInsertedReported = 0;
         TimeSpan fetchBudgetRemaining = _instrumentFetchTimeout;
@@ -540,7 +556,8 @@ public sealed class AlgopackCurrentDayService : BackgroundService
             try
             {
                 await _pageReader.ReadPagesAsync(
-                    spec, spec.Pagination, secid, boardId: null, today, today, operationTags,
+                    method, query, spec.RootKey, spec.InputColumns, pagination,
+                    dayRange: null, secid, operationTags,
                     statsWriter, candleWriter,
                     lastSourceTime, ingestPriority: 0, acceptedCandles,
                     state, BeforeFetch, AfterPage, fetchCts.Token);
@@ -611,17 +628,19 @@ public sealed class AlgopackCurrentDayService : BackgroundService
     private async Task ProcessHistoricalInstrumentAsync<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TRow>(
         MoexSeriesSpec spec,
+        string method,
+        IReadOnlyDictionary<string, string> query,
+        PaginationKind pagination,
         string secid,
         string market,
         string boardId,
-        DateOnly today,
         DateTime? lastSourceTime,
         ProtobufBatchWriter<TRow> writer,
         MoexOperationTags operationTags,
         CancellationToken ct)
         where TRow : struct
     {
-        HistoricalReadState state = new(_logger, operationTags, secid, lastSourceTime);
+        MoexReadState state = new(_logger, operationTags, secid, lastSourceTime);
         Exception? fetchFailure = null;
         long rowsInsertedReported = 0;
         TimeSpan fetchBudgetRemaining = _instrumentFetchTimeout;
@@ -668,7 +687,8 @@ public sealed class AlgopackCurrentDayService : BackgroundService
             try
             {
                 await _pageReader.ReadPagesAsync(
-                    spec, spec.Pagination, secid, boardId: null, today, today, operationTags,
+                    method, query, spec.RootKey, spec.InputColumns, pagination,
+                    dayRange: null, secid, operationTags,
                     writer, candleWriter: null,
                     lastSourceTime, ingestPriority: 0, acceptedCandles: null,
                     state, BeforeFetch, AfterPage, fetchCts.Token);

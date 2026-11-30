@@ -114,11 +114,7 @@ namespace ProjectTraiding.Moex.Clients
         // Инфраструктура
         // ═══════════════════════════════════════════════════════════
 
-        /// <summary>
-        /// Обёртка над общим транспортом. Модификатор internal сохранён: метод вызывает
-        /// MoexHistoryPageReader, и переводить его на транспорт напрямую незачем —
-        /// транспорт принадлежит клиенту.
-        /// </summary>
+        /// <summary>Отправляет запрос через общий транспорт клиента.</summary>
         internal Task<HttpResponseMessage> SendRequestAsync(
             string method,
             Dictionary<string, string>? queryParams = null,

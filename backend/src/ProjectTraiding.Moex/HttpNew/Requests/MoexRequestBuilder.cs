@@ -162,6 +162,8 @@ public static class MoexRequestBuilder
 
         Dictionary<string, string> query = CreateHistoryQuery(spec, date, date);
         query["latest"] = "1";
+        if (spec.Pagination == PaginationKind.Cursor)
+            query["iss.only"] = "data";
         return new ReadOnlyDictionary<string, string>(query);
     }
 

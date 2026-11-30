@@ -4,6 +4,7 @@ using System.Runtime.ExceptionServices;
 using ProjectTraiding.Moex.Clients;
 using ProjectTraiding.Moex.Infrastructure;
 using ProjectTraiding.Moex.Infrastructure.Telemetry;
+using ProjectTraiding.Moex.HttpNew.Requests;
 using ProjectTraiding.Moex.Series;
 using ProjectTraiding.Moex.StorageBase.ClickHouse;
 using ProjectTraiding.Moex.StorageBase.Postgres;
@@ -27,14 +28,14 @@ public sealed class SpecLoadHandler
 
     public DateOnly? LastParsedPageDate { get; private set; }
 
-    private readonly MoexHistoryPageReader _reader;
+    private readonly MoexPageReader _reader;
     private readonly SeriesRangeDeleter _rangeDeleter;
     private readonly ClickHouseInsertExecutor _executor;
     private readonly int _batchSize;
     private readonly ILogger<SpecLoadHandler> _logger;
 
     public SpecLoadHandler(
-        MoexHistoryPageReader reader,
+        MoexPageReader reader,
         SeriesRangeDeleter rangeDeleter,
         ClickHouseInsertExecutor executor,
         ILogger<SpecLoadHandler> logger,
@@ -122,15 +123,22 @@ public sealed class SpecLoadHandler
         ProtobufBatchWriter<CandleRow> writer = new(
             _executor, spec.Table, spec.Columns,
             new StorageInsertContext(tags.DataKind, tags.Market, MoexFlows.History));
-        HistoricalReadState state = new(_logger, tags, task.Secid);
+        MoexReadState state = new(_logger, tags, task.Secid);
         long insertedRows = 0;
         bool writeFailed = false;
+        string? normalizedBoardId = task.Boardid is null
+            ? null
+            : spec.Market == "stock"
+                ? task.Boardid.ToLowerInvariant()
+                : task.Boardid.ToUpperInvariant();
+        string method = MoexRequestBuilder.CreateSeriesMethod(spec, task.Secid, normalizedBoardId);
         try
         {
             DateOnly from = task.DateFrom;
             while (true)
             {
                 DateOnly till = GetWindowEnd(spec, task, from);
+                Dictionary<string, string> query = MoexRequestBuilder.CreateHistoryQuery(spec, from, till);
                 async ValueTask AfterPage(CancellationToken ct)
                 {
                     UpdateLastParsedPageDate(state, state.PagePhysicalRows > 0);
@@ -144,7 +152,9 @@ public sealed class SpecLoadHandler
                 try
                 {
                     await _reader.ReadPagesAsync(
-                        spec, spec.Pagination, task.Secid, boardId: task.Boardid, from, till, tags,
+                        method, query, spec.RootKey, spec.InputColumns, spec.Pagination,
+                        spec.Pagination == PaginationKind.DaySplit ? (from, till) : null,
+                        task.Secid, tags,
                         writer, candleWriter: null,
                         lastSourceTime: null, ingestPriority: 1, acceptedCandles: null,
                         state, beforeRequest: null, afterPage: AfterPage, cancellationToken);
@@ -153,7 +163,7 @@ public sealed class SpecLoadHandler
                 {
                     throw;
                 }
-                catch (Exception ex) when (!writeFailed && MoexHistoryPageReader.IsRecoverableReadFailure(ex))
+                catch (Exception ex) when (!writeFailed && MoexPageReader.IsRecoverableReadFailure(ex))
                 {
                     UpdateLastParsedPageDate(state, state.PagePhysicalRows > 0);
                     state.RecordReadFailure(from, till, ex.Message);
@@ -198,15 +208,17 @@ public sealed class SpecLoadHandler
         ProtobufBatchWriter<CandleRow> candleWriter = new(
             _executor, MoexSeriesRegistry.TradeStatsCandleTable, CandleRow.InsertColumns,
             new StorageInsertContext(MoexDataKinds.Candles, tags.Market, MoexFlows.History, 5));
-        HistoricalReadState state = new(_logger, tags, task.Secid);
+        MoexReadState state = new(_logger, tags, task.Secid);
         long insertedRows = 0;
         bool writeFailed = false;
+        string method = MoexRequestBuilder.CreateSeriesMethod(spec, task.Secid);
         try
         {
             DateOnly from = task.DateFrom;
             while (true)
             {
                 DateOnly till = GetWindowEnd(spec, task, from);
+                Dictionary<string, string> query = MoexRequestBuilder.CreateHistoryQuery(spec, from, till);
                 async ValueTask AfterPage(CancellationToken ct)
                 {
                     UpdateLastParsedPageDate(state, state.PageAcceptedRows + state.PageSkippedRows > 0);
@@ -226,7 +238,9 @@ public sealed class SpecLoadHandler
                 try
                 {
                     await _reader.ReadPagesAsync(
-                        spec, spec.Pagination, task.Secid, boardId: null, from, till, tags,
+                        method, query, spec.RootKey, spec.InputColumns, spec.Pagination,
+                        spec.Pagination == PaginationKind.DaySplit ? (from, till) : null,
+                        task.Secid, tags,
                         statsWriter, candleWriter,
                         lastSourceTime: null, ingestPriority: 1, acceptedCandles: null,
                         state, beforeRequest: null, afterPage: AfterPage, cancellationToken);
@@ -235,7 +249,7 @@ public sealed class SpecLoadHandler
                 {
                     throw;
                 }
-                catch (Exception ex) when (!writeFailed && MoexHistoryPageReader.IsRecoverableReadFailure(ex))
+                catch (Exception ex) when (!writeFailed && MoexPageReader.IsRecoverableReadFailure(ex))
                 {
                     UpdateLastParsedPageDate(state, state.PageAcceptedRows + state.PageSkippedRows > 0);
                     state.RecordReadFailure(from, till, ex.Message);
@@ -293,15 +307,17 @@ public sealed class SpecLoadHandler
         }
 
         ProtobufBatchWriter<TRow> writer = new(_executor, spec.Table, spec.Columns, insertContext);
-        HistoricalReadState state = new(_logger, tags, task.Secid);
+        MoexReadState state = new(_logger, tags, task.Secid);
         long insertedRows = 0;
         bool writeFailed = false;
+        string method = MoexRequestBuilder.CreateSeriesMethod(spec, task.Secid);
         try
         {
             DateOnly from = task.DateFrom;
             while (true)
             {
                 DateOnly till = GetWindowEnd(spec, task, from);
+                Dictionary<string, string> query = MoexRequestBuilder.CreateHistoryQuery(spec, from, till);
                 async ValueTask AfterPage(CancellationToken ct)
                 {
                     UpdateLastParsedPageDate(state, state.PageAcceptedRows + state.PageSkippedRows > 0);
@@ -315,7 +331,9 @@ public sealed class SpecLoadHandler
                 try
                 {
                     await _reader.ReadPagesAsync(
-                        spec, spec.Pagination, task.Secid, boardId: null, from, till, tags,
+                        method, query, spec.RootKey, spec.InputColumns, spec.Pagination,
+                        spec.Pagination == PaginationKind.DaySplit ? (from, till) : null,
+                        task.Secid, tags,
                         writer, candleWriter: null,
                         lastSourceTime: null, ingestPriority: 0, acceptedCandles: null,
                         state, beforeRequest: null, afterPage: AfterPage, cancellationToken);
@@ -324,7 +342,7 @@ public sealed class SpecLoadHandler
                 {
                     throw;
                 }
-                catch (Exception ex) when (!writeFailed && MoexHistoryPageReader.IsRecoverableReadFailure(ex))
+                catch (Exception ex) when (!writeFailed && MoexPageReader.IsRecoverableReadFailure(ex))
                 {
                     UpdateLastParsedPageDate(state, state.PageAcceptedRows + state.PageSkippedRows > 0);
                     state.RecordReadFailure(from, till, ex.Message);
@@ -415,12 +433,12 @@ public sealed class SpecLoadHandler
         }
     }
 
-    private static RowWriteSummary CreateSummary(HistoricalReadState state)
+    private static RowWriteSummary CreateSummary(MoexReadState state)
         => new(state.RowsRead, state.RowsSkipped, state.ReadErrorCount,
             state.FirstReadErrorReason, state.FirstReadErrorDateFrom,
             state.FirstReadErrorDateTill, state.FirstSkippedDate);
 
-    private void UpdateLastParsedPageDate(HistoricalReadState state, bool hasRows)
+    private void UpdateLastParsedPageDate(MoexReadState state, bool hasRows)
     {
         if (!hasRows)
             return;

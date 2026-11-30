@@ -638,7 +638,7 @@ internal static bool TryRowEnd(
 internal static void RejectRow(
     ref Utf8JsonReader reader,
     int rowDepth,
-    HistoricalReadState state,
+    MoexReadState state,
     int rowIndex,
     DateTime? sourceTime,
     string reason,

@@ -1,15 +1,14 @@
 using System.Diagnostics;
-using System.Globalization;
 using ProjectTraiding.Moex.Clients;
 using ProjectTraiding.Moex.Infrastructure.Telemetry;
 
 namespace ProjectTraiding.Moex.Series;
 
 /// <summary>
-/// Scalar accounting and request context owned by one historical read operation.
+/// Scalar accounting and request context owned by one MOEX read operation.
 /// It deliberately contains no source rows or page summaries.
 /// </summary>
-internal sealed class HistoricalReadState
+internal sealed class MoexReadState
 {
     private readonly ILogger _logger;
     private readonly MoexOperationTags _operationTags;
@@ -22,7 +21,7 @@ internal sealed class HistoricalReadState
     private string _pagePosition = "initial";
     private int _unreportedSkippedRows;
 
-    public HistoricalReadState(
+    public MoexReadState(
         ILogger logger,
         MoexOperationTags operationTags,
         string secId,
@@ -63,13 +62,13 @@ internal sealed class HistoricalReadState
 
     public void BeginPage(
         string method,
-        DateOnly from,
-        DateOnly till,
+        string? from,
+        string? till,
         string pagePosition)
     {
         _method = method;
-        _from = from.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        _till = till.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        _from = from;
+        _till = till;
         _pagePosition = pagePosition;
         PagePhysicalRows = 0;
         PageAcceptedRows = 0;
