@@ -10,6 +10,8 @@ using ProjectTraiding.Moex.Contracts.Dto;
 using ProjectTraiding.Moex.DataFormats;
 using ProjectTraiding.Moex.Infrastructure.Buffers;
 using ProjectTraiding.Moex.Infrastructure.Telemetry;
+using ProjectTraiding.Moex.HttpNew.Clients;
+using ProjectTraiding.Moex.HttpNew.Requests;
 using ProjectTraiding.Moex.Options;
 using ProjectTraiding.Moex.Pagination;
 using ProjectTraiding.Moex.Parsing.Errors;
@@ -24,6 +26,7 @@ public sealed class MoexHistoryPageReader
     private const int FixedPageSize = 500;
 
     private readonly MoexHttpAlgClient _client;
+    private readonly MoexHttpClient _httpClient;
     private readonly MoexOptions _options;
     private readonly ILogger<MoexHistoryPageReader> _logger;
 
@@ -31,10 +34,12 @@ public sealed class MoexHistoryPageReader
 
     public MoexHistoryPageReader(
         MoexHttpAlgClient client,
+        MoexHttpClient httpClient,
         IOptions<MoexOptions> options,
         ILogger<MoexHistoryPageReader> logger)
     {
         _client = client;
+        _httpClient = httpClient;
         _options = options.Value;
         _logger = logger;
     }
@@ -72,8 +77,11 @@ public sealed class MoexHistoryPageReader
         if (spec.InputColumns != ColumnsFor(writer))
             throw new ArgumentException("Декларация серии не соответствует типу строки.", nameof(spec));
 
-        string method = BuildMethod(spec, secId, boardId);
-        Dictionary<string, string> query = CreateQuery(spec, from, till);
+        string? normalizedBoardId = boardId is null
+            ? null
+            : spec.Market == "stock" ? boardId.ToLowerInvariant() : boardId.ToUpperInvariant();
+        string method = MoexRequestBuilder.CreateSeriesMethod(spec, secId, normalizedBoardId);
+        Dictionary<string, string> query = MoexRequestBuilder.CreateHistoryQuery(spec, from, till);
         int start = 0;
         int pages = 0;
         int totalRows = 0;
@@ -125,45 +133,6 @@ public sealed class MoexHistoryPageReader
         }
     }
 
-    private static string BuildMethod(MoexSeriesSpec spec, string secId, string? boardId)
-    {
-        if (boardId is null)
-            return string.Format(CultureInfo.InvariantCulture, spec.MethodTemplate, secId);
-        string board = spec.Market == "stock" ? boardId.ToLowerInvariant() : boardId.ToUpperInvariant();
-        return string.Format(CultureInfo.InvariantCulture, spec.MethodTemplate, secId, board);
-    }
-
-    private static Dictionary<string, string> CreateQuery(MoexSeriesSpec spec, DateOnly from, DateOnly till)
-    {
-        switch (spec.Pagination)
-        {
-            case PaginationKind.Cursor:
-                return CreateCursorQuery(spec, from, till);
-            case PaginationKind.FixedPage:
-                if (spec.CandleInterval is not int interval)
-                    throw new InvalidOperationException(
-                        $"Декларация {spec.DataKind}/{spec.Market} не содержит интервал свечей.");
-                return new Dictionary<string, string>
-                {
-                    ["from"] = FormatDate(from),
-                    ["till"] = FormatDate(till),
-                    ["interval"] = interval.ToString(CultureInfo.InvariantCulture),
-                    ["iss.meta"] = "off",
-                    ["iss.only"] = spec.RootKey,
-                    [spec.RootKey + ".columns"] = spec.ColumnsParam,
-                };
-            case PaginationKind.DaySplit:
-                return new Dictionary<string, string>
-                {
-                    ["from"] = FormatDate(from),
-                    ["till"] = FormatDate(from),
-                    ["iss.meta"] = "off",
-                };
-            default:
-                throw new NotSupportedException($"Неизвестный тип пагинации {spec.Pagination}.");
-        }
-    }
-
     private async Task<(int SourceRows, PaginationCursorDTO Cursor)> ReadPageAsync<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TRow>(
         string method, Dictionary<string, string> query, string secId, MoexOperationTags operationTags,
@@ -181,10 +150,15 @@ public sealed class MoexHistoryPageReader
         pageActivity?.SetTag(MoexTelemetryAttributes.Market, operationTags.Market);
         try
         {
-            using HttpResponseMessage response = await _client.SendRequestAsync(
-                method, query, cancellationToken, operationTags.Flow);
-            using RentedBuffer body = await RentedBuffer.RentFromResponseAsync(
-                response, _options.BodyReadTimeout, method, cancellationToken);
+            using RentedBuffer body = operationTags.Flow switch
+            {
+                MoexFlows.History => await _httpClient.GetAsync(
+                    MoexHttpClientNames.History, method, query, cancellationToken),
+                MoexFlows.Realtime => await ReadRealtimeBodyAsync(
+                    method, query, operationTags.Flow, cancellationToken),
+                _ => throw new ArgumentOutOfRangeException(
+                    nameof(operationTags), operationTags.Flow, "Неизвестный поток MOEX."),
+            };
             parserStarted = true;
             (int SourceRows, PaginationCursorDTO Cursor) result = ParsePage(
                 body.Span, spec, secId, writer, candleWriter,
@@ -447,6 +421,18 @@ public sealed class MoexHistoryPageReader
         }
     }
 
+    private async Task<RentedBuffer> ReadRealtimeBodyAsync(
+        string method,
+        Dictionary<string, string> query,
+        string flow,
+        CancellationToken cancellationToken)
+    {
+        using HttpResponseMessage response = await _client.SendRequestAsync(
+            method, query, cancellationToken, flow);
+        return await RentedBuffer.RentFromResponseAsync(
+            response, _options.BodyReadTimeout, method, cancellationToken);
+    }
+
     private static bool IsNew(DateTime? sourceTime, DateTime? lastSourceTime)
         => lastSourceTime is not DateTime last || sourceTime is not DateTime time || time > last;
 
@@ -481,16 +467,6 @@ public sealed class MoexHistoryPageReader
         state.RecordSkippedDiagnostics();
         MoexMetrics.RecordOperationSuccess(in operationTags, state.LastPageElapsed.TotalSeconds);
     }
-
-    private static Dictionary<string, string> CreateCursorQuery(MoexSeriesSpec spec, DateOnly from, DateOnly till)
-        => new()
-        {
-            ["from"] = FormatDate(from),
-            ["till"] = FormatDate(till),
-            ["iss.meta"] = "off",
-            ["iss.only"] = "data,data.cursor",
-            ["data.columns"] = spec.ColumnsParam,
-        };
 
     private static string FormatDate(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
