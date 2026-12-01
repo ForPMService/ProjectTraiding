@@ -68,7 +68,7 @@ namespace ProjectTraiding.Moex.Loading
             string market = string.Empty;
             string outcome = MoexOutcomes.Error;
 
-            long rowsForTelemetry = 0;
+            RowWriteSummary summaryForTelemetry = default;
             string? stopReasonForTelemetry = null;
             string? errorTypeForTelemetry = null;
             string? errorReason = null;
@@ -131,6 +131,7 @@ namespace ProjectTraiding.Moex.Loading
                 }
                 finally
                 {
+                    summaryForTelemetry = _loader.LastSummary;
                     watcherStopCts.Cancel();
                     await watcherTask;
                 }
@@ -142,8 +143,6 @@ namespace ProjectTraiding.Moex.Loading
                     operatorCts.Cancel();
 
                 linkedCts.Token.ThrowIfCancellationRequested();
-
-                rowsForTelemetry = summary.RowsRead;
 
                 if (summary.HasReadErrors || summary.RowsSkipped > 0)
                 {
@@ -240,7 +239,7 @@ namespace ProjectTraiding.Moex.Loading
                         dataKind,
                         market,
                         outcome,
-                        rowsForTelemetry,
+                        summaryForTelemetry,
                         taskStart,
                         stopReasonForTelemetry,
                         errorTypeForTelemetry,
@@ -328,7 +327,7 @@ namespace ProjectTraiding.Moex.Loading
             string dataKind,
             string market,
             string outcome,
-            long rows,
+            RowWriteSummary summary,
             long startTimestamp,
             string? stopReason,
             string? errorType,
@@ -384,7 +383,11 @@ namespace ProjectTraiding.Moex.Loading
                     dataKind,
                     market,
                     outcome,
-                    rows,
+                    summary.RowsRead,
+                    summary.RowsReceived,
+                    summary.RowsWritten,
+                    summary.RowsSkipped,
+                    summary.DerivedRowsWritten,
                     duration,
                     stopReason,
                     errorType,

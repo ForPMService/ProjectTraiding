@@ -14,6 +14,7 @@ namespace ProjectTraiding.Moex.Loading;
 public sealed class SpecLoadHandler
 {
     public DateOnly? LastParsedPageDate { get; private set; }
+    public RowWriteSummary LastSummary { get; private set; }
 
     private readonly MoexPageReader _reader;
     private readonly SeriesRangeDeleter _rangeDeleter;
@@ -37,6 +38,7 @@ public sealed class SpecLoadHandler
 
     public async Task<RowWriteSummary> LoadAsync(MoexLoadTask task, CancellationToken cancellationToken)
     {
+        LastSummary = default;
         LastParsedPageDate = null;
         MoexSeriesSpec spec = MoexSeriesRegistry.FindSpec(task.DataKind, task.Market, task.CandleInterval)
             ?? throw new InvalidOperationException(
@@ -180,9 +182,13 @@ public sealed class SpecLoadHandler
             await FlushPartialBeforeRethrowAsync(writer, writeFailed, ex, cancellationToken);
             throw;
         }
+        finally
+        {
+            LastSummary = CreateSummary(state, writer.TotalInsertedRows);
+        }
 
         ClickHouseWriterLogMessages.RangeWritten(_logger, task.Secid, state.RowsRead, insertedRows);
-        return CreateSummary(state);
+        return CreateSummary(state, writer.TotalInsertedRows);
     }
 
     private async Task<RowWriteSummary> LoadTradeStatsRangeAsync<
@@ -266,9 +272,19 @@ public sealed class SpecLoadHandler
                 statsWriter, candleWriter, writeFailed, ex, cancellationToken);
             throw;
         }
+        finally
+        {
+            LastSummary = CreateSummary(
+                state,
+                statsWriter.TotalInsertedRows + candleWriter.TotalInsertedRows,
+                candleWriter.TotalInsertedRows);
+        }
 
         ClickHouseWriterLogMessages.RangeWritten(_logger, task.Secid, state.RowsRead, insertedRows);
-        return CreateSummary(state);
+        return CreateSummary(
+            state,
+            statsWriter.TotalInsertedRows + candleWriter.TotalInsertedRows,
+            candleWriter.TotalInsertedRows);
     }
 
     private async Task<RowWriteSummary> LoadHistoricalSeriesRangeAsync<
@@ -356,9 +372,13 @@ public sealed class SpecLoadHandler
             await FlushPartialBeforeRethrowAsync(writer, writeFailed, ex, cancellationToken);
             throw;
         }
+        finally
+        {
+            LastSummary = CreateSummary(state, writer.TotalInsertedRows);
+        }
 
         ClickHouseWriterLogMessages.RangeWritten(_logger, task.Secid, state.RowsRead, insertedRows);
-        return CreateSummary(state);
+        return CreateSummary(state, writer.TotalInsertedRows);
     }
 
     private async Task FlushPartialBeforeRethrowAsync<
@@ -391,10 +411,12 @@ public sealed class SpecLoadHandler
         }
     }
 
-    private static RowWriteSummary CreateSummary(MoexReadState state)
+    private static RowWriteSummary CreateSummary(
+        MoexReadState state, long rowsWritten = 0, long derivedRowsWritten = 0)
         => new(state.RowsRead, state.RowsSkipped, state.ReadErrorCount,
             state.FirstReadErrorReason, state.FirstReadErrorDateFrom,
-            state.FirstReadErrorDateTill, state.FirstSkippedDate);
+            state.FirstReadErrorDateTill, state.FirstSkippedDate,
+            state.PhysicalRows, rowsWritten, derivedRowsWritten);
 
     private void UpdateLastParsedPageDate(MoexReadState state, bool hasRows)
     {

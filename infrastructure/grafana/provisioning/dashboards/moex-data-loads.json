@@ -58,23 +58,26 @@
     {
       "type": "stat",
       "title": "Получено, записано и отклонено за период",
-      "description": "Получено — физические строки ответа после завершённого разбора; записано — строки, переданные в успешно завершённую операцию записи; отклонено — строки, отвергнутые парсером. Значения приведены за выбранный период и могут различаться из-за отбора, обновлений, холодного старта или получения производных записей. Расхождение само по себе не доказывает потерю данных. Отсутствие ряда означает отсутствие метрики в выбранном интервале, а не доказанный ноль.",
+      "description": "Получено — физические строки, встреченные при разборе ответа MOEX; записано — строки в подтверждённых вставках ClickHouse, включая производные свечи TradeStats; отклонено — строки, отвергнутые парсером. Производные строки входят в количество записанных. Итоги относятся к заданиям, завершившимся в выбранном периоде; если задание началось раньше, учитывается весь его результат. Подтверждённые вставки не равны числу уникальных строк после дедупликации. Старые события без количественных полей не включаются в итоги.",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 9 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "datasource": { "type": "loki", "uid": "loki" },
       "targets": [
         {
-          "expr": "sum by (data_kind, market) (increase(moex_rows_received_total{flow=\"history\"}[$__range]))",
-          "legendFormat": "получено · {{ data_kind }} · {{ market }}",
+          "expr": "sum by (DataKind, Market) (sum_over_time({service_name=\"ProjectTraiding.Api\"} |= \"Load task completed:\" | RowsReceived != \"\" | unwrap RowsReceived | __error__=\"\" [$__range]))",
+          "legendFormat": "получено · {{ DataKind }} · {{ Market }}",
+          "queryType": "instant",
           "refId": "A"
         },
         {
-          "expr": "sum by (data_kind, market) (increase(storage_insert_rows_total{flow=\"history\",outcome=\"success\"}[$__range]))",
-          "legendFormat": "записано · {{ data_kind }} · {{ market }}",
+          "expr": "sum by (DataKind, Market) (sum_over_time({service_name=\"ProjectTraiding.Api\"} |= \"Load task completed:\" | RowsWritten != \"\" | unwrap RowsWritten | __error__=\"\" [$__range]))",
+          "legendFormat": "записано · {{ DataKind }} · {{ Market }}",
+          "queryType": "instant",
           "refId": "B"
         },
         {
-          "expr": "sum by (data_kind, market) (increase(moex_rows_skipped_total{flow=\"history\"}[$__range]))",
-          "legendFormat": "отклонено · {{ data_kind }} · {{ market }}",
+          "expr": "sum by (DataKind, Market) (sum_over_time({service_name=\"ProjectTraiding.Api\"} |= \"Load task completed:\" | RowsSkipped != \"\" | unwrap RowsSkipped | __error__=\"\" [$__range]))",
+          "legendFormat": "отклонено · {{ DataKind }} · {{ Market }}",
+          "queryType": "instant",
           "refId": "C"
         }
       ],
@@ -115,11 +118,12 @@
       "type": "stat",
       "title": "Задания по исходу, виду и рынку за период",
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 25 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "datasource": { "type": "loki", "uid": "loki" },
       "targets": [
         {
-          "expr": "sum by (outcome, data_kind, market) (increase(moex_load_tasks_completed_total[$__range]))",
-          "legendFormat": "{{ outcome }} · {{ data_kind }} · {{ market }}",
+          "expr": "sum by (DataKind, Market, Outcome) (count_over_time({service_name=\"ProjectTraiding.Api\"} |= \"Load task completed:\" [$__range]))",
+          "legendFormat": "{{ Outcome }} · {{ DataKind }} · {{ Market }}",
+          "queryType": "instant",
           "refId": "A"
         }
       ],
@@ -145,11 +149,12 @@
       "type": "stat",
       "title": "Ошибки заданий по виду и рынку за период",
       "gridPos": { "h": 4, "w": 6, "x": 18, "y": 25 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "datasource": { "type": "loki", "uid": "loki" },
       "targets": [
         {
-          "expr": "sum by (data_kind, market) (increase(moex_load_tasks_completed_total{outcome=\"error\"}[$__range]))",
-          "legendFormat": "{{ data_kind }} · {{ market }}",
+          "expr": "sum by (DataKind, Market) (count_over_time({service_name=\"ProjectTraiding.Api\"} |= \"Load task completed:\" | Outcome=\"error\" [$__range]))",
+          "legendFormat": "{{ DataKind }} · {{ Market }}",
+          "queryType": "instant",
           "refId": "A"
         }
       ],

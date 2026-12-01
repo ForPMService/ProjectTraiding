@@ -45,6 +45,8 @@ public sealed class ProtobufBatchWriter<[DynamicallyAccessedMembers(DynamicallyA
 
     public int RowCount => _rowCount;
 
+    public long TotalInsertedRows { get; private set; }
+
     public int WrittenBytes => _buffer.WrittenCount;
 
     public void Append(in TRow row)
@@ -97,6 +99,7 @@ public sealed class ProtobufBatchWriter<[DynamicallyAccessedMembers(DynamicallyA
             throw;
         }
 
+        TotalInsertedRows += insertedRows;
         _buffer.ResetWrittenCount();
         _rowCount = 0;
         return insertedRows;

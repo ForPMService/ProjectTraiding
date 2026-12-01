@@ -16,7 +16,10 @@ namespace ProjectTraiding.Moex.StorageBase.ClickHouse
         string? FirstReadErrorReason = null,
         DateOnly? FirstReadErrorDateFrom = null,
         DateOnly? FirstReadErrorDateTill = null,
-        DateOnly? FirstSkippedDate = null)
+        DateOnly? FirstSkippedDate = null,
+        long RowsReceived = 0,
+        long RowsWritten = 0,
+        long DerivedRowsWritten = 0)
     {
         public bool HasReadErrors => ReadErrorCount > 0;
     }

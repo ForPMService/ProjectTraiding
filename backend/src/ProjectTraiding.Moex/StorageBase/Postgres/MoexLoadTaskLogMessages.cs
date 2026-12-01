@@ -50,7 +50,9 @@ namespace ProjectTraiding.Moex.StorageBase.Postgres
             EventId = 200,
             EventName = "LoadTaskCompleted",
             Message = "Load task completed: id={TaskId}, dataKind={DataKind}, market={Market}, " +
-                      "outcome={Outcome}, rows={Rows}, duration={Duration}, " +
+                      "outcome={Outcome}, rowsReceived={RowsReceived}, rowsWritten={RowsWritten}, " +
+                      "rowsSkipped={RowsSkipped}, derivedRowsWritten={DerivedRowsWritten}, " +
+                      "rows={Rows}, duration={Duration}, " +
                       "stopReason={StopReason}, errorType={ErrorType}, secid={Secid}, interval={CandleInterval}, " +
                       "dateFrom={DateFrom}, dateTill={DateTill}, lastParsedPageDate={LastParsedPageDate}, errorReason={ErrorReason}.")]
         public static partial void TaskCompleted(
@@ -61,6 +63,10 @@ namespace ProjectTraiding.Moex.StorageBase.Postgres
             string market,
             string outcome,
             long rows,
+            long rowsReceived,
+            long rowsWritten,
+            long rowsSkipped,
+            long derivedRowsWritten,
             TimeSpan duration,
             string? stopReason,
             string? errorType,
