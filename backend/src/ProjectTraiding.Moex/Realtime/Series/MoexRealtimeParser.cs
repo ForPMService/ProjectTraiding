@@ -140,7 +140,6 @@ public static class MoexRealtimeParser
         int interval,
         int start,
         ILogger logger,
-        List<CandleRow>? acceptedCandles,
         out int sourceRowsCount,
         out int acceptedRowsCount,
         out int rowFailuresCount,
@@ -156,7 +155,7 @@ public static class MoexRealtimeParser
         ParseHelpersUtf8.ReadTableDataArrayStart(
             ref reader, MoexColumnSets.Candles, "candles");
         ReadCandleRows(
-            ref reader, logger, writer, secid, interval, start, acceptedCandles,
+            ref reader, logger, writer, secid, interval, start,
             now, lastBegin, ref sourceRowsCount, ref acceptedRowsCount,
             ref rowFailuresCount, ref maxAcceptedBegin);
         ParseHelpersUtf8.ReadTableObjectEnd(ref reader, "candles");
@@ -385,7 +384,6 @@ public static class MoexRealtimeParser
         string secid,
         int interval,
         int start,
-        List<CandleRow>? acceptedCandles,
         DateTime now,
         DateTime? lastBegin,
         ref int sourceRowsCount,
@@ -424,8 +422,6 @@ public static class MoexRealtimeParser
                 if (begin <= now && (lastBegin is null || begin >= lastBegin.Value))
                 {
                     writer.Append(in row);
-                    if (acceptedCandles is not null)
-                        acceptedCandles.Add(row);
                     acceptedRowsCount++;
                     if (maxAcceptedBegin is null || begin > maxAcceptedBegin.Value)
                         maxAcceptedBegin = begin;

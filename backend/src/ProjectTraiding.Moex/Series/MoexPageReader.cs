@@ -71,7 +71,7 @@ public sealed class MoexPageReader
         string secId,
         MoexOperationTags operationTags,
         ProtobufBatchWriter<TRow> writer, ProtobufBatchWriter<CandleRow>? candleWriter,
-        DateTime? lastSourceTime, uint ingestPriority, List<CandleRow>? acceptedCandles,
+        DateTime? lastSourceTime, uint ingestPriority,
         MoexReadState state, Action? beforeRequest, BetweenPages? afterPage,
         CancellationToken cancellationToken)
         where TRow : struct
@@ -147,7 +147,7 @@ public sealed class MoexPageReader
                 (int SourceRows, PaginationCursorDTO Cursor) page = await ReadPageAsync(
                     clientName, method, query, rootKey, inputColumns, secId, operationTags,
                     state, readCursor, writer, candleWriter, lastSourceTime, ingestPriority,
-                    acceptedCandles, cancellationToken);
+                    cancellationToken);
                 sourceRows = page.SourceRows;
                 cursor = page.Cursor;
             }
@@ -209,7 +209,7 @@ public sealed class MoexPageReader
         MoexOperationTags operationTags, MoexReadState state, bool readCursor,
         ProtobufBatchWriter<TRow> writer,
         ProtobufBatchWriter<CandleRow>? candleWriter, DateTime? lastSourceTime, uint ingestPriority,
-        List<CandleRow>? acceptedCandles, CancellationToken cancellationToken)
+        CancellationToken cancellationToken)
         where TRow : struct
     {
         long pageStart = Stopwatch.GetTimestamp();
@@ -229,7 +229,7 @@ public sealed class MoexPageReader
             parserStarted = true;
             (int SourceRows, PaginationCursorDTO Cursor) result = ParsePage(
                 body.Span, rootKey, inputColumns, readCursor, secId, writer, candleWriter,
-                lastSourceTime, ingestPriority, acceptedCandles, state);
+                lastSourceTime, ingestPriority, state);
             parseSucceeded = true;
             state.LastPageElapsed = Stopwatch.GetElapsedTime(pageStart);
             pageActivity?.SetStatus(ActivityStatusCode.Ok);
@@ -279,7 +279,7 @@ public sealed class MoexPageReader
         ReadOnlySpan<byte> body, string rootKey, ImmutableArray<string> inputColumns,
         bool readCursor, string secId, ProtobufBatchWriter<TRow> writer,
         ProtobufBatchWriter<CandleRow>? candleWriter, DateTime? lastSourceTime, uint ingestPriority,
-        List<CandleRow>? acceptedCandles, MoexReadState state)
+        MoexReadState state)
         where TRow : struct
     {
         Utf8JsonReader reader = new(body);
@@ -318,7 +318,7 @@ public sealed class MoexPageReader
                         foundData = true;
                         sourceRows = ReadDataRows(
                             ref reader, rootKey, inputColumns, secId, writer, candleWriter, lastSourceTime,
-                            ingestPriority, acceptedCandles, state);
+                            ingestPriority, state);
                     }
                     else
                     {
@@ -345,7 +345,7 @@ public sealed class MoexPageReader
         ref Utf8JsonReader reader, string rootKey, ImmutableArray<string> inputColumns,
         string secId, ProtobufBatchWriter<TRow> writer,
         ProtobufBatchWriter<CandleRow>? candleWriter, DateTime? lastSourceTime, uint ingestPriority,
-        List<CandleRow>? acceptedCandles, MoexReadState state)
+        MoexReadState state)
         where TRow : struct
     {
         ImmutableArray<string> columns = inputColumns;
@@ -377,7 +377,7 @@ public sealed class MoexPageReader
                         out CandleRow stockCandle, out sourceTime, out columnIndex, out error);
                     appended = ok && AppendIfNew(stockWriter, in stockRow, sourceTime, lastSourceTime);
                     if (appended)
-                        AppendCandle(candleWriter!, ref stockCandle, ingestPriority, acceptedCandles);
+                        AppendCandle(candleWriter!, ref stockCandle, ingestPriority);
                     break;
                 case ProtobufBatchWriter<TradeStatsFuturesRow> futuresWriter:
                     ok = TradeStatsHistoryParser.TryReadFuturesRow(
@@ -385,7 +385,7 @@ public sealed class MoexPageReader
                         out CandleRow futuresCandle, out sourceTime, out columnIndex, out error);
                     appended = ok && AppendIfNew(futuresWriter, in futuresRow, sourceTime, lastSourceTime);
                     if (appended)
-                        AppendCandle(candleWriter!, ref futuresCandle, ingestPriority, acceptedCandles);
+                        AppendCandle(candleWriter!, ref futuresCandle, ingestPriority);
                     break;
                 case ProtobufBatchWriter<ObStatsStockRow> obStatsStockWriter:
                     ok = ObStatsHistoryParser.TryReadStockRow(ref reader, columns.Length, secId,
@@ -432,7 +432,7 @@ public sealed class MoexPageReader
                         out CandleRow candleRow, out sourceTime, out columnIndex, out error);
                     appended = ok && IsNew(sourceTime, lastSourceTime);
                     if (appended)
-                        AppendCandle(candlesWriter, ref candleRow, ingestPriority, acceptedCandles);
+                        AppendCandle(candlesWriter, ref candleRow, ingestPriority);
                     break;
                 default:
                     throw new NotSupportedException($"Тип строки {typeof(TRow).Name} ещё не переведён.");
@@ -472,11 +472,10 @@ public sealed class MoexPageReader
 
     private static void AppendCandle(
         ProtobufBatchWriter<CandleRow> candleWriter, ref CandleRow candle,
-        uint ingestPriority, List<CandleRow>? acceptedCandles)
+        uint ingestPriority)
     {
         candle.IngestPriority = ingestPriority;
         ParseHelpersUtf8.AppendRow(candleWriter, in candle);
-        acceptedCandles?.Add(candle);
     }
 
     private void RecordPageMetrics(MoexOperationTags operationTags, MoexReadState state)

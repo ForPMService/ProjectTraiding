@@ -8,12 +8,10 @@ using ProjectTraiding.Moex.Infrastructure.Telemetry;
 using ProjectTraiding.Moex.HttpNew.Requests;
 using ProjectTraiding.Moex.Options;
 using ProjectTraiding.Moex.Realtime.Receiver;
-using ProjectTraiding.Moex.Realtime.Subscriptions;
 using ProjectTraiding.Moex.Series;
 using ProjectTraiding.Moex.StorageBase.ClickHouse;
 using ProjectTraiding.Moex.StorageBase.Postgres;
 using System.Diagnostics;
-using Wolverine;
 
 namespace ProjectTraiding.Moex.Realtime.CurrentDay;
 
@@ -49,8 +47,6 @@ public sealed class AlgopackCurrentDayService : BackgroundService
     private readonly ClickHouseInsertExecutor _executor;
     private readonly StreamCursorWriter _cursorWriter;
     private readonly FutoiSubjectReader _futoiSubjectReader;
-    private readonly IServiceScopeFactory _scopeFactory;
-    private readonly CandleSubscriptionRegistry _candleSubscriptions;
     private readonly ILogger<AlgopackCurrentDayService> _logger;
     private readonly TimeSpan _instrumentFetchTimeout;
     private readonly int _batchSize;
@@ -65,8 +61,6 @@ public sealed class AlgopackCurrentDayService : BackgroundService
         ClickHouseInsertExecutor executor,
         StreamCursorWriter cursorWriter,
         FutoiSubjectReader futoiSubjectReader,
-        IServiceScopeFactory scopeFactory,
-        CandleSubscriptionRegistry candleSubscriptions,
         int batchSize,
         IOptions<MoexOptions> options,
         ILogger<AlgopackCurrentDayService> logger)
@@ -76,8 +70,6 @@ public sealed class AlgopackCurrentDayService : BackgroundService
         _executor = executor;
         _cursorWriter = cursorWriter;
         _futoiSubjectReader = futoiSubjectReader;
-        _scopeFactory = scopeFactory;
-        _candleSubscriptions = candleSubscriptions;
         _batchSize = batchSize > 0 ? batchSize : throw new ArgumentOutOfRangeException(nameof(batchSize));
         _logger = logger;
 
@@ -452,177 +444,120 @@ public sealed class AlgopackCurrentDayService : BackgroundService
         CancellationToken ct)
         where TRow : struct
     {
-        List<CandleRow>? acceptedCandles = _candleSubscriptions.HasSubscribers ? [] : null;
-        AsyncServiceScope? publishScope = null;
-        IMessageBus? messageBus = null;
-        bool messageBusUnavailable = false;
         bool betweenPageFailure = false;
         MoexReadState state = new(_logger, operationTags, secid, lastSourceTime);
         Exception? fetchFailure = null;
         long rowsInsertedReported = 0;
         TimeSpan fetchBudgetRemaining = _instrumentFetchTimeout;
 
-        try
+        using CancellationTokenSource fetchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        Stopwatch? fetchTimer = null;
+
+        void StopFetchTimer()
         {
-            using CancellationTokenSource fetchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            Stopwatch? fetchTimer = null;
-
-            void StopFetchTimer()
+            if (fetchTimer is { IsRunning: true })
             {
-                if (fetchTimer is { IsRunning: true })
-                {
-                    fetchTimer.Stop();
-                    fetchBudgetRemaining -= fetchTimer.Elapsed;
-                }
-                if (!fetchCts.IsCancellationRequested)
-                    fetchCts.CancelAfter(Timeout.InfiniteTimeSpan);
+                fetchTimer.Stop();
+                fetchBudgetRemaining -= fetchTimer.Elapsed;
             }
+            if (!fetchCts.IsCancellationRequested)
+                fetchCts.CancelAfter(Timeout.InfiniteTimeSpan);
+        }
 
-            void BeforeFetch()
+        void BeforeFetch()
+        {
+            ct.ThrowIfCancellationRequested();
+            if (fetchBudgetRemaining <= TimeSpan.Zero || fetchCts.IsCancellationRequested)
             {
-                ct.ThrowIfCancellationRequested();
-                if (fetchBudgetRemaining <= TimeSpan.Zero || fetchCts.IsCancellationRequested)
-                {
-                    AlgopackCurrentDayLogMessages.InstrumentFetchTimedOut(
-                        _logger, secid, market, spec.DataKind, _instrumentFetchTimeout);
-                    throw new TimeoutException("Не все страницы ALGOPACK получены до истечения времени.");
-                }
-                acceptedCandles?.Clear();
-                fetchCts.CancelAfter(fetchBudgetRemaining);
-                fetchTimer = Stopwatch.StartNew();
-            }
-
-            async ValueTask AfterPage(CancellationToken token)
-            {
-                StopFetchTimer();
-                try
-                {
-                    if (acceptedCandles is { Count: > 0 } && _candleSubscriptions.HasSubscribers)
-                    {
-                        if (messageBus is null && !messageBusUnavailable)
-                        {
-                            try
-                            {
-                                publishScope = _scopeFactory.CreateAsyncScope();
-                                messageBus = publishScope.Value.ServiceProvider.GetRequiredService<IMessageBus>();
-                            }
-                            catch (Exception ex)
-                            {
-                                messageBusUnavailable = true;
-                                CandleRow firstCandle = acceptedCandles[0];
-                                MoexRealtimeReceiverLogMessages.CandleAcceptedPublishFailed(
-                                    _logger, ex, firstCandle.Secid, market, 5, firstCandle.Begin);
-                            }
-                        }
-
-                        if (messageBus is not null)
-                        {
-                            for (int i = 0; i < acceptedCandles.Count; i++)
-                            {
-                                token.ThrowIfCancellationRequested();
-                                CandleRow candle = acceptedCandles[i];
-                                try
-                                {
-                                    await messageBus.PublishAsync(new CandleAccepted(candle, market, 5));
-                                    token.ThrowIfCancellationRequested();
-                                }
-                                catch (OperationCanceledException) when (token.IsCancellationRequested)
-                                {
-                                    throw;
-                                }
-                                catch (Exception ex)
-                                {
-                                    MoexRealtimeReceiverLogMessages.CandleAcceptedPublishFailed(
-                                        _logger, ex, candle.Secid, market, 5, candle.Begin);
-                                }
-                            }
-                        }
-                    }
-                    acceptedCandles?.Clear();
-
-                    bool flushStats = statsWriter.RowCount >= _batchSize;
-                    bool flushCandles = candleWriter.RowCount >= _batchSize;
-                    if (flushStats || flushCandles)
-                        rowsInsertedReported += await FlushTradeStatsWritersAsync(
-                            statsWriter, candleWriter, flushStats, flushCandles, token);
-                }
-                catch
-                {
-                    betweenPageFailure = true;
-                    throw;
-                }
-            }
-
-            try
-            {
-                await _pageReader.ReadPagesAsync(
-                    method, query, spec.RootKey, spec.InputColumns, pagination,
-                    dayRange: null, secid, operationTags,
-                    statsWriter, candleWriter,
-                    lastSourceTime, ingestPriority: 0, acceptedCandles,
-                    state, BeforeFetch, AfterPage, fetchCts.Token);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (OperationCanceledException) when (fetchCts.IsCancellationRequested && !betweenPageFailure)
-            {
-                StopFetchTimer();
                 AlgopackCurrentDayLogMessages.InstrumentFetchTimedOut(
                     _logger, secid, market, spec.DataKind, _instrumentFetchTimeout);
-                fetchFailure = new TimeoutException("Не все страницы ALGOPACK получены до истечения времени.");
+                throw new TimeoutException("Не все страницы ALGOPACK получены до истечения времени.");
             }
-            catch (TimeoutException ex) when (!betweenPageFailure)
-            {
-                StopFetchTimer();
-                fetchFailure = ex;
-            }
-            catch (Exception ex) when (!betweenPageFailure)
-            {
-                StopFetchTimer();
-                fetchFailure = ex;
-            }
-            finally
-            {
-                StopFetchTimer();
-                acceptedCandles?.Clear();
-            }
+            fetchCts.CancelAfter(fetchBudgetRemaining);
+            fetchTimer = Stopwatch.StartNew();
+        }
 
-            ct.ThrowIfCancellationRequested();
+        async ValueTask AfterPage(CancellationToken token)
+        {
+            StopFetchTimer();
             try
             {
-                rowsInsertedReported += await FlushTradeStatsWritersAsync(
-                    statsWriter, candleWriter, flushStats: true, flushCandles: true, ct);
+                bool flushStats = statsWriter.RowCount >= _batchSize;
+                bool flushCandles = candleWriter.RowCount >= _batchSize;
+                if (flushStats || flushCandles)
+                    rowsInsertedReported += await FlushTradeStatsWritersAsync(
+                        statsWriter, candleWriter, flushStats, flushCandles, token);
             }
-            catch (Exception flushFailure) when (fetchFailure is not null && !ct.IsCancellationRequested)
+            catch
             {
-                throw new AggregateException(
-                    "Ошибка чтения ALGOPACK и последующая ошибка отправки уже разобранных строк.",
-                    fetchFailure, flushFailure);
+                betweenPageFailure = true;
+                throw;
             }
-            ClickHouseWriterLogMessages.RangeWritten(_logger, secid, state.RowsRead, rowsInsertedReported);
+        }
 
-            if (fetchFailure is null
-                && state.SignificantSkippedRows == 0
-                && state.MaxAcceptedSourceTime is DateTime maxSourceTime)
-            {
-                await _cursorWriter.UpsertAsync(
-                    secid, market, boardId, spec.DataKind, spec.CandleInterval,
-                    maxSourceTime, lastTradeNo: null, ct);
-            }
-
-            if (fetchFailure is not null)
-                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(fetchFailure).Throw();
-            if (state.SignificantSkippedRows > 0)
-                throw new InvalidOperationException("Данные ALGOPACK обработаны частично.");
+        try
+        {
+            await _pageReader.ReadPagesAsync(
+                method, query, spec.RootKey, spec.InputColumns, pagination,
+                dayRange: null, secid, operationTags,
+                statsWriter, candleWriter,
+                lastSourceTime, ingestPriority: 0,
+                state, BeforeFetch, AfterPage, fetchCts.Token);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException) when (fetchCts.IsCancellationRequested && !betweenPageFailure)
+        {
+            StopFetchTimer();
+            AlgopackCurrentDayLogMessages.InstrumentFetchTimedOut(
+                _logger, secid, market, spec.DataKind, _instrumentFetchTimeout);
+            fetchFailure = new TimeoutException("Не все страницы ALGOPACK получены до истечения времени.");
+        }
+        catch (TimeoutException ex) when (!betweenPageFailure)
+        {
+            StopFetchTimer();
+            fetchFailure = ex;
+        }
+        catch (Exception ex) when (!betweenPageFailure)
+        {
+            StopFetchTimer();
+            fetchFailure = ex;
         }
         finally
         {
-            acceptedCandles?.Clear();
-            if (publishScope is AsyncServiceScope scope)
-                await scope.DisposeAsync();
+            StopFetchTimer();
         }
+
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            rowsInsertedReported += await FlushTradeStatsWritersAsync(
+                statsWriter, candleWriter, flushStats: true, flushCandles: true, ct);
+        }
+        catch (Exception flushFailure) when (fetchFailure is not null && !ct.IsCancellationRequested)
+        {
+            throw new AggregateException(
+                "Ошибка чтения ALGOPACK и последующая ошибка отправки уже разобранных строк.",
+                fetchFailure, flushFailure);
+        }
+        ClickHouseWriterLogMessages.RangeWritten(_logger, secid, state.RowsRead, rowsInsertedReported);
+
+        if (fetchFailure is null
+            && state.SignificantSkippedRows == 0
+            && state.MaxAcceptedSourceTime is DateTime maxSourceTime)
+        {
+            await _cursorWriter.UpsertAsync(
+                secid, market, boardId, spec.DataKind, spec.CandleInterval,
+                maxSourceTime, lastTradeNo: null, ct);
+        }
+
+        if (fetchFailure is not null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(fetchFailure).Throw();
+        if (state.SignificantSkippedRows > 0)
+            throw new InvalidOperationException("Данные ALGOPACK обработаны частично.");
+
     }
 
     private async Task ProcessHistoricalInstrumentAsync<
@@ -690,7 +625,7 @@ public sealed class AlgopackCurrentDayService : BackgroundService
                     method, query, spec.RootKey, spec.InputColumns, pagination,
                     dayRange: null, secid, operationTags,
                     writer, candleWriter: null,
-                    lastSourceTime, ingestPriority: 0, acceptedCandles: null,
+                    lastSourceTime, ingestPriority: 0,
                     state, BeforeFetch, AfterPage, fetchCts.Token);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)

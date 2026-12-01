@@ -8,11 +8,9 @@ using ProjectTraiding.Moex.Infrastructure.Buffers;
 using ProjectTraiding.Moex.Options;
 using ProjectTraiding.Moex.Parsing.Errors;
 using ProjectTraiding.Moex.Realtime.Series;
-using ProjectTraiding.Moex.Realtime.Subscriptions;
 using ProjectTraiding.Moex.Series;
 using ProjectTraiding.Moex.StorageBase.ClickHouse;
 using ProjectTraiding.Moex.StorageBase.Postgres;
-using Wolverine;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -40,7 +38,6 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
 
         // Формат строки приёма задан CandleRow и проверенной схемой moex_candles_*.
         private readonly IServiceScopeFactory _scopeFactory;
-        private readonly CandleSubscriptionRegistry _candleSubscriptions;
         private readonly ILogger<CandlesReceiverService> _logger;
         private readonly TimeSpan _instrumentFetchTimeout;
         private readonly TimeSpan _stalePollThreshold;
@@ -50,7 +47,6 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
 
         public CandlesReceiverService(
             IServiceScopeFactory scopeFactory,
-            CandleSubscriptionRegistry candleSubscriptions,
             ILogger<CandlesReceiverService> logger,
             TimeSpan pollInterval,
             TimeSpan instrumentFetchTimeout,
@@ -60,7 +56,6 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
             : base(pollInterval)
         {
             _scopeFactory = scopeFactory;
-            _candleSubscriptions = candleSubscriptions;
             _logger = logger;
             _instrumentFetchTimeout = instrumentFetchTimeout;
             _stalePollThreshold = stalePollThreshold;
@@ -124,14 +119,13 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                     scope.ServiceProvider.GetRequiredService<MoexRealtimeRestClient>();
                 ClickHouseInsertExecutor executor =
                     scope.ServiceProvider.GetRequiredService<ClickHouseInsertExecutor>();
-                IMessageBus? messageBus = null;
                 foreach (KeyValuePair<string, CandleInstrumentState> pair in States)
                 {
                     try
                     {
-                        messageBus = await PollInstrumentAsync(
+                        await PollInstrumentAsync(
                             pair.Key, pair.Value, client, executor,
-                            scope.ServiceProvider, messageBus, ct);
+                            ct);
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
                     {
@@ -176,22 +170,20 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
             return Task.CompletedTask;
         }
 
-        private async Task<IMessageBus?> PollInstrumentAsync(
+        private async Task PollInstrumentAsync(
             string secid,
             CandleInstrumentState state,
             MoexRealtimeRestClient client,
             ClickHouseInsertExecutor executor,
-            IServiceProvider scopedServices,
-            IMessageBus? messageBus,
             CancellationToken commitCt)
         {
             foreach (int interval in CandleIntervals)
             {
                 try
                 {
-                    messageBus = await PollIntervalAsync(
+                    await PollIntervalAsync(
                         secid, state, client, executor, interval,
-                        scopedServices, messageBus, commitCt);
+                        commitCt);
                 }
                 catch (OperationCanceledException) when (commitCt.IsCancellationRequested)
                 {
@@ -204,17 +196,14 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                 }
             }
 
-            return messageBus;
         }
 
-        private async Task<IMessageBus?> PollIntervalAsync(
+        private async Task PollIntervalAsync(
             string secid,
             CandleInstrumentState state,
             MoexRealtimeRestClient client,
             ClickHouseInsertExecutor executor,
             int interval,
-            IServiceProvider scopedServices,
-            IMessageBus? messageBus,
             CancellationToken commitCt)
         {
             DateTime now = MoexTime.Now;
@@ -282,9 +271,6 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                             int pageSourceRowsCount = 0;
                             int pageRowFailuresCount = 0;
                             DateTime? pageMaxAcceptedBegin = null;
-                            List<CandleRow>? acceptedCandles = _candleSubscriptions.HasSubscribers
-                                ? new List<CandleRow>()
-                                : null;
                             using (Activity? fetchActivity =
                                    MoexTelemetry.ActivitySource.StartActivity("moex.realtime.fetch"))
                             {
@@ -313,7 +299,6 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                                             interval,
                                             start,
                                             _logger,
-                                            acceptedCandles,
                                             out pageSourceRowsCount,
                                             out _,
                                             out pageRowFailuresCount,
@@ -358,47 +343,6 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
 
                             sourceRowsCount += pageSourceRowsCount;
                             rowFailuresCount += pageRowFailuresCount;
-                            if (acceptedCandles is not null && acceptedCandles.Count > 0)
-                            {
-                                try
-                                {
-                                    messageBus ??= scopedServices.GetRequiredService<IMessageBus>();
-                                }
-                                catch (Exception ex)
-                                {
-                                    CandleRow firstCandle = acceptedCandles[0];
-                                    MoexRealtimeReceiverLogMessages.CandleAcceptedPublishFailed(
-                                        _logger, ex, firstCandle.Secid, state.Market,
-                                        interval, firstCandle.Begin);
-                                }
-
-                                if (messageBus is not null)
-                                {
-                                    for (int i = 0; i < acceptedCandles.Count; i++)
-                                    {
-                                        commitCt.ThrowIfCancellationRequested();
-                                        CandleRow candle = acceptedCandles[i];
-                                        try
-                                        {
-                                            await messageBus.PublishAsync(
-                                                new CandleAccepted(candle, state.Market, interval));
-                                            commitCt.ThrowIfCancellationRequested();
-                                        }
-                                        catch (OperationCanceledException)
-                                            when (commitCt.IsCancellationRequested)
-                                        {
-                                            throw;
-                                        }
-                                        catch (Exception ex)
-                                        {
-                                            MoexRealtimeReceiverLogMessages.CandleAcceptedPublishFailed(
-                                                _logger, ex, candle.Secid, state.Market,
-                                                interval, candle.Begin);
-                                        }
-                                    }
-                                }
-                            }
-
                             if (pageMaxAcceptedBegin is DateTime pageMaximum)
                             {
                                 if (maxAcceptedBegin is null || pageMaximum > maxAcceptedBegin.Value)
@@ -498,7 +442,7 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                     {
                         MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Error, interval);
                         pollActivity?.SetStatus(ActivityStatusCode.Error);
-                        return messageBus;
+                        return;
                     }
                     if (fetchFailure is not null)
                     {
@@ -539,7 +483,6 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                 }
             }
 
-            return messageBus;
         }
 
         private static string BuildCandlesEndpoint(string market, string secid)

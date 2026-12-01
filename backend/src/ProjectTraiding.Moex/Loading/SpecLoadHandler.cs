@@ -156,7 +156,7 @@ public sealed class SpecLoadHandler
                         spec.Pagination == PaginationKind.DaySplit ? (from, till) : null,
                         task.Secid, tags,
                         writer, candleWriter: null,
-                        lastSourceTime: null, ingestPriority: 1, acceptedCandles: null,
+                        lastSourceTime: null, ingestPriority: 1,
                         state, beforeRequest: null, afterPage: AfterPage, cancellationToken);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -242,7 +242,7 @@ public sealed class SpecLoadHandler
                         spec.Pagination == PaginationKind.DaySplit ? (from, till) : null,
                         task.Secid, tags,
                         statsWriter, candleWriter,
-                        lastSourceTime: null, ingestPriority: 1, acceptedCandles: null,
+                        lastSourceTime: null, ingestPriority: 1,
                         state, beforeRequest: null, afterPage: AfterPage, cancellationToken);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -335,7 +335,7 @@ public sealed class SpecLoadHandler
                         spec.Pagination == PaginationKind.DaySplit ? (from, till) : null,
                         task.Secid, tags,
                         writer, candleWriter: null,
-                        lastSourceTime: null, ingestPriority: 0, acceptedCandles: null,
+                        lastSourceTime: null, ingestPriority: 0,
                         state, beforeRequest: null, afterPage: AfterPage, cancellationToken);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
