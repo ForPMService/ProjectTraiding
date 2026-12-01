@@ -473,7 +473,8 @@ internal static DateTime? ReadDateTime(
 private static bool TryReadNextScalar(
     ref Utf8JsonReader reader,
     ref int columnIndex,
-    out string? error)
+    out string? error,
+    bool allowNull = false)
 {
     columnIndex++;
     error = null;
@@ -484,7 +485,7 @@ private static bool TryReadNextScalar(
         return false;
     }
 
-    if (reader.TokenType == JsonTokenType.Null)
+    if (!allowNull && reader.TokenType == JsonTokenType.Null)
     {
         error = "JSON null недопустим.";
         return false;
@@ -519,10 +520,11 @@ internal static bool TryNextInt(
 
 internal static bool TryNextLong(
     ref Utf8JsonReader reader, ref int columnIndex,
-    out long? value, out string? error)
+    out long? value, out string? error,
+    bool allowNull = false)
 {
     value = null;
-    if (!TryReadNextScalar(ref reader, ref columnIndex, out error))
+    if (!TryReadNextScalar(ref reader, ref columnIndex, out error, allowNull))
         return false;
     value = ReadLong(ref reader, out error);
     return error is null;
@@ -530,10 +532,11 @@ internal static bool TryNextLong(
 
 internal static bool TryNextDouble(
     ref Utf8JsonReader reader, ref int columnIndex,
-    out double? value, out string? error)
+    out double? value, out string? error,
+    bool allowNull = false)
 {
     value = null;
-    if (!TryReadNextScalar(ref reader, ref columnIndex, out error))
+    if (!TryReadNextScalar(ref reader, ref columnIndex, out error, allowNull))
         return false;
     value = ReadDouble(ref reader, out error);
     return error is null;
@@ -541,10 +544,11 @@ internal static bool TryNextDouble(
 
 internal static bool TryNextString(
     ref Utf8JsonReader reader, ref int columnIndex,
-    out string? value, out string? error)
+    out string? value, out string? error,
+    bool allowNull = false)
 {
     value = null;
-    if (!TryReadNextScalar(ref reader, ref columnIndex, out error))
+    if (!TryReadNextScalar(ref reader, ref columnIndex, out error, allowNull))
         return false;
     value = ReadString(ref reader, out error);
     return error is null;

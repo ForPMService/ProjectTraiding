@@ -22,7 +22,7 @@ internal static class Hi2HistoryParser
             && ParseHelpersUtf8.TryNextStringToken(ref reader, ref columnIndex, out error)
             && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out string? metric, out error)
             && ParseHelpersUtf8.TryNextDouble(ref reader, ref columnIndex, out double? value, out error)
-            && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out string? reference, out error)
+            && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out string? reference, out error, allowNull: true)
             && ParseHelpersUtf8.TryNextSystime(ref reader, ref columnIndex, out ulong? systime, out error)))
         {
             if (date.HasValue && time.HasValue)
@@ -73,7 +73,7 @@ internal static class Hi2HistoryParser
             && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out string? assetCode, out error)
             && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out string? metric, out error)
             && ParseHelpersUtf8.TryNextDouble(ref reader, ref columnIndex, out double? value, out error)
-            && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out string? reference, out error)
+            && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out string? reference, out error, allowNull: true)
             && ParseHelpersUtf8.TryNextSystime(ref reader, ref columnIndex, out ulong? systime, out error)))
         {
             if (date.HasValue && time.HasValue)

@@ -23,7 +23,7 @@ internal static class MegaAlertsHistoryParser
             && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out string? alertType, out error)
             && ParseHelpersUtf8.TryNextDouble(ref reader, ref columnIndex, out double? threshold, out error)
             && ParseHelpersUtf8.TryNextDouble(ref reader, ref columnIndex, out double? value, out error)
-            && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out string? reference, out error)
+            && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out string? reference, out error, allowNull: true)
             && ParseHelpersUtf8.TryNextSystime(ref reader, ref columnIndex, out ulong? systime, out error)))
         {
             if (date.HasValue && time.HasValue)
@@ -76,7 +76,7 @@ internal static class MegaAlertsHistoryParser
             && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out string? alertType, out error)
             && ParseHelpersUtf8.TryNextDouble(ref reader, ref columnIndex, out double? threshold, out error)
             && ParseHelpersUtf8.TryNextDouble(ref reader, ref columnIndex, out double? value, out error)
-            && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out string? reference, out error)
+            && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out string? reference, out error, allowNull: true)
             && ParseHelpersUtf8.TryNextSystime(ref reader, ref columnIndex, out ulong? systime, out error)))
         {
             if (date.HasValue && time.HasValue)
