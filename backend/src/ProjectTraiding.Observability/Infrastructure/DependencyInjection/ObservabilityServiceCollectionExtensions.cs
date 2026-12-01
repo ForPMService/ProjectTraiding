@@ -99,7 +99,10 @@ public static class ObservabilityServiceCollectionExtensions
                 metrics
                     .AddAspNetCoreInstrumentation()
                     .AddRuntimeInstrumentation()
-                    .AddOtlpExporter();
+                    .AddOtlpExporter((_, metricReaderOptions) =>
+                    {
+                        metricReaderOptions.PeriodicExportingMetricReaderOptions.ExportIntervalMilliseconds = 5_000;
+                    });
             });
 
         // ══════════════════════════════════════════════
