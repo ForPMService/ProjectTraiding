@@ -1,4 +1,5 @@
 using ProjectTraiding.Moex.DataFormats;
+using ProjectTraiding.Moex.Infrastructure.Telemetry;
 using ProjectTraiding.Moex.StorageBase.ClickHouse;
 
 namespace ProjectTraiding.Moex.Series;
@@ -188,6 +189,37 @@ public static class MoexSeriesRegistry
 
     public static readonly MoexSeriesSpec CandlesFutures1d =
         Candles("futures", CandlesFuturesTemplate, 24, Candles1dTable);
+
+    private static readonly MoexSeriesSpec[] Specs =
+    [
+        Hi2Stock, Hi2Futures,
+        TradeStatsStock, TradeStatsFutures,
+        ObStatsStock, ObStatsFutures,
+        OrderStatsStock, MegaAlertsStock,
+        MegaAlertsFutures, Futoi,
+        CandlesStock1m, CandlesStock10m,
+        CandlesStock1h, CandlesStock1d,
+        CandlesFutures1m, CandlesFutures10m,
+        CandlesFutures1h, CandlesFutures1d,
+    ];
+
+    internal static MoexSeriesSpec? FindSpec(string dataKind, string market, int? candleInterval = null)
+    {
+        for (int i = 0; i < Specs.Length; i++)
+        {
+            MoexSeriesSpec spec = Specs[i];
+            if (dataKind == spec.DataKind && market == spec.Market && candleInterval == spec.CandleInterval)
+                return spec;
+        }
+        return null;
+    }
+
+    internal static string GetBoardId(string market) => market switch
+    {
+        MoexMarkets.Stock => "TQBR",
+        MoexMarkets.Futures => "RFUD",
+        _ => throw new InvalidOperationException($"Неизвестный рынок инструмента приёмника: '{market}'."),
+    };
 
     public static string CandleTableFor(int interval)
     {

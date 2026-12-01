@@ -73,7 +73,7 @@ public sealed class MoexPageReader
         MoexOperationTags operationTags,
         ProtobufBatchWriter<TRow>? writer, ProtobufBatchWriter<CandleRow>? candleWriter,
         DateTime? lastSourceTime, uint ingestPriority,
-        MoexReadState state, Action? beforeRequest, BetweenPages? afterPage,
+        MoexReadState state, BetweenPages? afterPage,
         CancellationToken cancellationToken, TimeSpan? fetchBudget = null)
         where TRow : struct
     {
@@ -154,7 +154,6 @@ public sealed class MoexPageReader
                     $"Неизвестный тип пагинации {pagination}."),
             };
             state.BeginPage(method, pageFrom, pageTill, pagePosition);
-            beforeRequest?.Invoke();
 
             int sourceRows = 0;
             PaginationCursorDTO cursor = default;

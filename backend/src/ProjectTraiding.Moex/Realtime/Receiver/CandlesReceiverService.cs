@@ -196,7 +196,7 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                     method, queryParams, "candles", MoexColumnSets.Candles, PaginationKind.FixedPage,
                     dayRange: null, secid, operationTags, writer, candleWriter: null,
                     lastBeginForWindow, ingestPriority: 0, readState,
-                    beforeRequest: null, afterPage: AfterPage, commitCt, _instrumentFetchTimeout);
+                    afterPage: AfterPage, commitCt, _instrumentFetchTimeout);
                 if (writer.RowCount > 0)
                     await FlushBatch(commitCt);
                 if (readState.RowsSkipped > 0)

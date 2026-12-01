@@ -20,10 +20,6 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
     public abstract class RealtimeReceiverServiceBase<TState> : BackgroundService
         where TState : ReceiverInstrumentState
     {
-        private const string StockMarket = "stock";
-        private const string FuturesMarket = "futures";
-        private const string StockBoardId = "TQBR";
-        private const string FuturesBoardId = "RFUD";
 
         private readonly TimeSpan _pollInterval;
         private readonly IServiceScopeFactory _scopeFactory;
@@ -222,7 +218,7 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                     continue;
                 try
                 {
-                    await OpenStateAsync(services, instrument, GetBoardId(instrument.Market), ct);
+                    await OpenStateAsync(services, instrument, MoexSeriesRegistry.GetBoardId(instrument.Market), ct);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -325,20 +321,5 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
         /// <summary>Событие остановки службы со стабильным EventId наследника.</summary>
         protected abstract void LogStopped();
 
-        /// <summary>
-        /// Доска торгов по рынку. Постоянна для рынка у всех трёх видов данных приёма.
-        /// Ветки перечислены явно, без отката к одному из рынков: молчаливый откат
-        /// превратил бы опечатку в рынке в обращение не по той доске.
-        /// </summary>
-        protected static string GetBoardId(string market)
-        {
-            if (market == StockMarket)
-                return StockBoardId;
-            if (market == FuturesMarket)
-                return FuturesBoardId;
-
-            throw new InvalidOperationException(
-                $"Неизвестный рынок инструмента приёмника: '{market}'.");
-        }
     }
 }

@@ -13,19 +13,6 @@ namespace ProjectTraiding.Moex.Loading;
 
 public sealed class SpecLoadHandler
 {
-    private static readonly MoexSeriesSpec[] MigratedSpecs =
-    [
-        MoexSeriesRegistry.Hi2Stock, MoexSeriesRegistry.Hi2Futures,
-        MoexSeriesRegistry.TradeStatsStock, MoexSeriesRegistry.TradeStatsFutures,
-        MoexSeriesRegistry.ObStatsStock, MoexSeriesRegistry.ObStatsFutures,
-        MoexSeriesRegistry.OrderStatsStock, MoexSeriesRegistry.MegaAlertsStock,
-        MoexSeriesRegistry.MegaAlertsFutures, MoexSeriesRegistry.Futoi,
-        MoexSeriesRegistry.CandlesStock1m, MoexSeriesRegistry.CandlesStock10m,
-        MoexSeriesRegistry.CandlesStock1h, MoexSeriesRegistry.CandlesStock1d,
-        MoexSeriesRegistry.CandlesFutures1m, MoexSeriesRegistry.CandlesFutures10m,
-        MoexSeriesRegistry.CandlesFutures1h, MoexSeriesRegistry.CandlesFutures1d,
-    ];
-
     public DateOnly? LastParsedPageDate { get; private set; }
 
     private readonly MoexPageReader _reader;
@@ -51,7 +38,7 @@ public sealed class SpecLoadHandler
     public async Task<RowWriteSummary> LoadAsync(MoexLoadTask task, CancellationToken cancellationToken)
     {
         LastParsedPageDate = null;
-        MoexSeriesSpec spec = FindSpec(task)
+        MoexSeriesSpec spec = MoexSeriesRegistry.FindSpec(task.DataKind, task.Market, task.CandleInterval)
             ?? throw new InvalidOperationException(
                 $"Нет обработчика для задачи {task.Id} (data_kind={task.DataKind}, market={task.Market}, interval={task.CandleInterval}).");
 
@@ -157,7 +144,7 @@ public sealed class SpecLoadHandler
                         task.Secid, tags,
                         writer, candleWriter: null,
                         lastSourceTime: null, ingestPriority: 1,
-                        state, beforeRequest: null, afterPage: AfterPage, cancellationToken);
+                        state, afterPage: AfterPage, cancellationToken);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -228,8 +215,7 @@ public sealed class SpecLoadHandler
                     {
                         try
                         {
-                            insertedRows += await FlushTradeStatsWritersAsync(
-                                statsWriter, candleWriter, flushStats, flushCandles, ct);
+                            insertedRows += await statsWriter.FlushWithAsync(candleWriter, flushStats, flushCandles, ct);
                         }
                         catch { writeFailed = true; throw; }
                     }
@@ -243,7 +229,7 @@ public sealed class SpecLoadHandler
                         task.Secid, tags,
                         statsWriter, candleWriter,
                         lastSourceTime: null, ingestPriority: 1,
-                        state, beforeRequest: null, afterPage: AfterPage, cancellationToken);
+                        state, afterPage: AfterPage, cancellationToken);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -255,8 +241,7 @@ public sealed class SpecLoadHandler
                     state.RecordReadFailure(from, till, ex.Message);
                     try
                     {
-                        insertedRows += await FlushTradeStatsWritersAsync(
-                            statsWriter, candleWriter, true, true, cancellationToken);
+                        insertedRows += await statsWriter.FlushWithAsync(candleWriter, true, true, cancellationToken);
                     }
                     catch { writeFailed = true; throw; }
                 }
@@ -266,8 +251,7 @@ public sealed class SpecLoadHandler
 
             try
             {
-                insertedRows += await FlushTradeStatsWritersAsync(
-                    statsWriter, candleWriter, true, true, cancellationToken);
+                insertedRows += await statsWriter.FlushWithAsync(candleWriter, true, true, cancellationToken);
             }
             catch { writeFailed = true; throw; }
         }
@@ -336,7 +320,7 @@ public sealed class SpecLoadHandler
                         task.Secid, tags,
                         writer, candleWriter: null,
                         lastSourceTime: null, ingestPriority: 0,
-                        state, beforeRequest: null, afterPage: AfterPage, cancellationToken);
+                        state, afterPage: AfterPage, cancellationToken);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -377,32 +361,6 @@ public sealed class SpecLoadHandler
         return CreateSummary(state);
     }
 
-    private static async Task<long> FlushTradeStatsWritersAsync<
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TRow>(
-        ProtobufBatchWriter<TRow> statsWriter, ProtobufBatchWriter<CandleRow> candleWriter,
-        bool flushStats, bool flushCandles, CancellationToken cancellationToken)
-        where TRow : struct
-    {
-        long statsInserted = 0;
-        List<Exception>? failures = null;
-        if (flushStats && statsWriter.RowCount > 0)
-        {
-            try { statsInserted = await statsWriter.FlushAsync(cancellationToken); }
-            catch (Exception ex) { (failures ??= []).Add(ex); }
-        }
-        if (flushCandles && candleWriter.RowCount > 0)
-        {
-            try { _ = await candleWriter.FlushAsync(cancellationToken); }
-            catch (Exception ex) { (failures ??= []).Add(ex); }
-        }
-        if (cancellationToken.IsCancellationRequested && failures is { Count: > 0 }
-            && failures[0] is OperationCanceledException)
-            ExceptionDispatchInfo.Capture(failures[0]).Throw();
-        if (failures is { Count: 1 }) ExceptionDispatchInfo.Capture(failures[0]).Throw();
-        if (failures is { Count: > 1 }) throw new AggregateException("Обе вставки TradeStats завершились с ошибкой.", failures);
-        return statsInserted;
-    }
-
     private async Task FlushPartialBeforeRethrowAsync<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TRow>(
         ProtobufBatchWriter<TRow> writer, bool writeFailed, Exception readFailure, CancellationToken cancellationToken)
@@ -426,7 +384,7 @@ public sealed class SpecLoadHandler
         if (writeFailed || cancellationToken.IsCancellationRequested
             || (statsWriter.RowCount == 0 && candleWriter.RowCount == 0))
             return;
-        try { _ = await FlushTradeStatsWritersAsync(statsWriter, candleWriter, true, true, cancellationToken); }
+        try { _ = await statsWriter.FlushWithAsync(candleWriter, true, true, cancellationToken); }
         catch (Exception flushFailure)
         {
             throw new AggregateException("Ошибка чтения и последующая ошибка отправки уже разобранных строк.", readFailure, flushFailure);
@@ -452,17 +410,6 @@ public sealed class SpecLoadHandler
         int days = spec.DataKind == "orderstats" && spec.Market == "stock" ? 7 : 364;
         int remainingDays = task.DateTill.DayNumber - from.DayNumber;
         return remainingDays < days ? task.DateTill : from.AddDays(days - 1);
-    }
-
-    private static MoexSeriesSpec? FindSpec(MoexLoadTask task)
-    {
-        for (int i = 0; i < MigratedSpecs.Length; i++)
-        {
-            MoexSeriesSpec spec = MigratedSpecs[i];
-            if (task.DataKind == spec.DataKind && task.Market == spec.Market && task.CandleInterval == spec.CandleInterval)
-                return spec;
-        }
-        return null;
     }
 
     private static void ValidateTaskSecId(string secid)

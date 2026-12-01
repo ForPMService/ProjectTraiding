@@ -1,5 +1,4 @@
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using System.Diagnostics.CodeAnalysis;
 using ProjectTraiding.Moex.Clients;
@@ -7,7 +6,6 @@ using ProjectTraiding.Moex.Infrastructure;
 using ProjectTraiding.Moex.Infrastructure.Telemetry;
 using ProjectTraiding.Moex.HttpNew.Requests;
 using ProjectTraiding.Moex.Options;
-using ProjectTraiding.Moex.Realtime.Receiver;
 using ProjectTraiding.Moex.Series;
 using ProjectTraiding.Moex.StorageBase.ClickHouse;
 using ProjectTraiding.Moex.StorageBase.Postgres;
@@ -22,25 +20,7 @@ namespace ProjectTraiding.Moex.Realtime.CurrentDay;
 /// </summary>
 public sealed class AlgopackCurrentDayService : BackgroundService
 {
-    private const string StockMarket = "stock";
-    private const string FuturesMarket = "futures";
-    private const string StockBoardId = "TQBR";
-    private const string FuturesBoardId = "RFUD";
     private static readonly TimeSpan TurnInterval = TimeSpan.FromSeconds(10);
-
-    private static readonly MoexSeriesSpec[] CurrentDaySpecs =
-    [
-        MoexSeriesRegistry.TradeStatsStock,
-        MoexSeriesRegistry.TradeStatsFutures,
-        MoexSeriesRegistry.ObStatsStock,
-        MoexSeriesRegistry.ObStatsFutures,
-        MoexSeriesRegistry.OrderStatsStock,
-        MoexSeriesRegistry.Futoi,
-        MoexSeriesRegistry.MegaAlertsStock,
-        MoexSeriesRegistry.MegaAlertsFutures,
-        MoexSeriesRegistry.Hi2Stock,
-        MoexSeriesRegistry.Hi2Futures,
-    ];
 
     private readonly MoexReceiverInstrumentReader _instrumentReader;
     private readonly MoexPageReader _pageReader;
@@ -180,7 +160,7 @@ public sealed class AlgopackCurrentDayService : BackgroundService
         for (int i = 0; i < instruments.Count; i++)
         {
             ReceiverInstrument instrument = instruments[i];
-            MoexSeriesSpec? spec = FindSpec(dataKind, instrument.Market);
+            MoexSeriesSpec? spec = MoexSeriesRegistry.FindSpec(dataKind, instrument.Market);
             if (spec is null)
                 continue;
 
@@ -214,7 +194,7 @@ public sealed class AlgopackCurrentDayService : BackgroundService
         for (int i = 0; i < instruments.Count; i++)
         {
             ReceiverInstrument instrument = instruments[i];
-            MoexSeriesSpec? spec = FindSpec("hi2", instrument.Market);
+            MoexSeriesSpec? spec = MoexSeriesRegistry.FindSpec("hi2", instrument.Market);
             if (spec is null)
                 continue;
 
@@ -254,7 +234,7 @@ public sealed class AlgopackCurrentDayService : BackgroundService
         for (int i = 0; i < instruments.Count; i++)
         {
             ReceiverInstrument instrument = instruments[i];
-            if (FindSpec("futoi", instrument.Market) is not null)
+            if (MoexSeriesRegistry.FindSpec("futoi", instrument.Market) is not null)
                 contractSecids.Add(instrument.Secid);
         }
 
@@ -271,7 +251,7 @@ public sealed class AlgopackCurrentDayService : BackgroundService
                 continue;
             }
 
-            subjects.Add(new ReceiverInstrument(subject, FuturesMarket));
+            subjects.Add(new ReceiverInstrument(subject, MoexMarkets.Futures));
         }
 
         return subjects;
@@ -285,7 +265,7 @@ public sealed class AlgopackCurrentDayService : BackgroundService
         bool skipIfWrittenToday,
         CancellationToken ct)
     {
-        string boardId = GetBoardId(market);
+        string boardId = MoexSeriesRegistry.GetBoardId(market);
         StreamCursorState? cursor = await _cursorWriter.TryGetAsync(
             secid, market, boardId, spec.DataKind, spec.CandleInterval, ct);
 
@@ -326,7 +306,7 @@ public sealed class AlgopackCurrentDayService : BackgroundService
 
         try
         {
-            if (spec.DataKind == "tradestats" && market == StockMarket)
+            if (spec.DataKind == "tradestats" && market == MoexMarkets.Stock)
             {
                 StorageInsertContext candleInsertContext = new(
                     MoexDataKinds.Candles, market, MoexFlows.Realtime, 5);
@@ -335,7 +315,7 @@ public sealed class AlgopackCurrentDayService : BackgroundService
                 ProtobufBatchWriter<CandleRow> candleWriter = new(
                     _executor, MoexSeriesRegistry.TradeStatsCandleTable, CandleRow.InsertColumns,
                     candleInsertContext);
-                await ProcessTradeStatsInstrumentAsync(
+                await ProcessSeriesInstrumentAsync(
                     spec,
                     method,
                     query,
@@ -349,7 +329,7 @@ public sealed class AlgopackCurrentDayService : BackgroundService
                     operationTags,
                     ct);
             }
-            else if (spec.DataKind == "tradestats" && market == FuturesMarket)
+            else if (spec.DataKind == "tradestats" && market == MoexMarkets.Futures)
             {
                 StorageInsertContext candleInsertContext = new(
                     MoexDataKinds.Candles, market, MoexFlows.Realtime, 5);
@@ -358,7 +338,7 @@ public sealed class AlgopackCurrentDayService : BackgroundService
                 ProtobufBatchWriter<CandleRow> candleWriter = new(
                     _executor, MoexSeriesRegistry.TradeStatsCandleTable, CandleRow.InsertColumns,
                     candleInsertContext);
-                await ProcessTradeStatsInstrumentAsync(
+                await ProcessSeriesInstrumentAsync(
                     spec,
                     method,
                     query,
@@ -374,38 +354,38 @@ public sealed class AlgopackCurrentDayService : BackgroundService
             }
             else
             {
-                if (spec.DataKind == "obstats" && market == StockMarket)
-                    await ProcessHistoricalInstrumentAsync<ObStatsStockRow>(spec, method, query, pagination,
+                if (spec.DataKind == "obstats" && market == MoexMarkets.Stock)
+                    await ProcessSeriesInstrumentAsync<ObStatsStockRow>(spec, method, query, pagination,
                         secid, market, boardId, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
-                        operationTags, ct);
-                else if (spec.DataKind == "obstats" && market == FuturesMarket)
-                    await ProcessHistoricalInstrumentAsync<ObStatsFuturesRow>(spec, method, query, pagination,
+                        candleWriter: null, operationTags, ct);
+                else if (spec.DataKind == "obstats" && market == MoexMarkets.Futures)
+                    await ProcessSeriesInstrumentAsync<ObStatsFuturesRow>(spec, method, query, pagination,
                         secid, market, boardId, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
-                        operationTags, ct);
-                else if (spec.DataKind == "orderstats" && market == StockMarket)
-                    await ProcessHistoricalInstrumentAsync<OrderStatsStockRow>(spec, method, query, pagination,
+                        candleWriter: null, operationTags, ct);
+                else if (spec.DataKind == "orderstats" && market == MoexMarkets.Stock)
+                    await ProcessSeriesInstrumentAsync<OrderStatsStockRow>(spec, method, query, pagination,
                         secid, market, boardId, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
-                        operationTags, ct);
-                else if (spec.DataKind == "futoi" && market == FuturesMarket)
-                    await ProcessHistoricalInstrumentAsync<FutoiRow>(spec, method, query, pagination,
+                        candleWriter: null, operationTags, ct);
+                else if (spec.DataKind == "futoi" && market == MoexMarkets.Futures)
+                    await ProcessSeriesInstrumentAsync<FutoiRow>(spec, method, query, pagination,
                         secid, market, boardId, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
-                        operationTags, ct);
-                else if (spec.DataKind == "hi2" && market == StockMarket)
-                    await ProcessHistoricalInstrumentAsync<Hi2StockRow>(spec, method, query, pagination,
+                        candleWriter: null, operationTags, ct);
+                else if (spec.DataKind == "hi2" && market == MoexMarkets.Stock)
+                    await ProcessSeriesInstrumentAsync<Hi2StockRow>(spec, method, query, pagination,
                         secid, market, boardId, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
-                        operationTags, ct);
-                else if (spec.DataKind == "hi2" && market == FuturesMarket)
-                    await ProcessHistoricalInstrumentAsync<Hi2FuturesRow>(spec, method, query, pagination,
+                        candleWriter: null, operationTags, ct);
+                else if (spec.DataKind == "hi2" && market == MoexMarkets.Futures)
+                    await ProcessSeriesInstrumentAsync<Hi2FuturesRow>(spec, method, query, pagination,
                         secid, market, boardId, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
-                        operationTags, ct);
-                else if (spec.DataKind == "mega_alerts" && market == StockMarket)
-                    await ProcessHistoricalInstrumentAsync<MegaAlertsStockRow>(spec, method, query, pagination,
+                        candleWriter: null, operationTags, ct);
+                else if (spec.DataKind == "mega_alerts" && market == MoexMarkets.Stock)
+                    await ProcessSeriesInstrumentAsync<MegaAlertsStockRow>(spec, method, query, pagination,
                         secid, market, boardId, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
-                        operationTags, ct);
-                else if (spec.DataKind == "mega_alerts" && market == FuturesMarket)
-                    await ProcessHistoricalInstrumentAsync<MegaAlertsFuturesRow>(spec, method, query, pagination,
+                        candleWriter: null, operationTags, ct);
+                else if (spec.DataKind == "mega_alerts" && market == MoexMarkets.Futures)
+                    await ProcessSeriesInstrumentAsync<MegaAlertsFuturesRow>(spec, method, query, pagination,
                         secid, market, boardId, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
-                        operationTags, ct);
+                        candleWriter: null, operationTags, ct);
                 else
                     throw new InvalidOperationException(
                         $"Нет типизированного обработчика текущего дня {spec.DataKind}/{market}.");
@@ -428,65 +408,31 @@ public sealed class AlgopackCurrentDayService : BackgroundService
         }
     }
 
-    private async Task ProcessTradeStatsInstrumentAsync<
+    private async Task ProcessSeriesInstrumentAsync<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TRow>(
-        MoexSeriesSpec spec,
-        string method,
-        IReadOnlyDictionary<string, string> query,
-        PaginationKind pagination,
-        string secid,
-        string market,
-        string boardId,
-        DateTime? lastSourceTime,
-        ProtobufBatchWriter<TRow> statsWriter,
-        ProtobufBatchWriter<CandleRow> candleWriter,
-        MoexOperationTags operationTags,
-        CancellationToken ct)
+        MoexSeriesSpec spec, string method, IReadOnlyDictionary<string, string> query,
+        PaginationKind pagination, string secid, string market, string boardId,
+        DateTime? lastSourceTime, ProtobufBatchWriter<TRow> writer,
+        ProtobufBatchWriter<CandleRow>? candleWriter,
+        MoexOperationTags operationTags, CancellationToken ct)
         where TRow : struct
     {
-        bool betweenPageFailure = false;
         MoexReadState state = new(_logger, operationTags, secid, lastSourceTime);
         Exception? fetchFailure = null;
         long rowsInsertedReported = 0;
-        TimeSpan fetchBudgetRemaining = _instrumentFetchTimeout;
-
-        using CancellationTokenSource fetchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        Stopwatch? fetchTimer = null;
-
-        void StopFetchTimer()
-        {
-            if (fetchTimer is { IsRunning: true })
-            {
-                fetchTimer.Stop();
-                fetchBudgetRemaining -= fetchTimer.Elapsed;
-            }
-            if (!fetchCts.IsCancellationRequested)
-                fetchCts.CancelAfter(Timeout.InfiniteTimeSpan);
-        }
-
-        void BeforeFetch()
-        {
-            ct.ThrowIfCancellationRequested();
-            if (fetchBudgetRemaining <= TimeSpan.Zero || fetchCts.IsCancellationRequested)
-            {
-                AlgopackCurrentDayLogMessages.InstrumentFetchTimedOut(
-                    _logger, secid, market, spec.DataKind, _instrumentFetchTimeout);
-                throw new TimeoutException("Не все страницы ALGOPACK получены до истечения времени.");
-            }
-            fetchCts.CancelAfter(fetchBudgetRemaining);
-            fetchTimer = Stopwatch.StartNew();
-        }
+        bool betweenPageFailure = false;
 
         async ValueTask AfterPage(CancellationToken token)
         {
-            StopFetchTimer();
+            bool flushMain = writer.RowCount >= _batchSize;
+            bool flushCandles = candleWriter is not null && candleWriter.RowCount >= _batchSize;
+            if (!flushMain && !flushCandles)
+                return;
             try
             {
-                bool flushStats = statsWriter.RowCount >= _batchSize;
-                bool flushCandles = candleWriter.RowCount >= _batchSize;
-                if (flushStats || flushCandles)
-                    rowsInsertedReported += await FlushTradeStatsWritersAsync(
-                        statsWriter, candleWriter, flushStats, flushCandles, token);
+                rowsInsertedReported += candleWriter is null
+                    ? await writer.FlushAsync(token)
+                    : await writer.FlushWithAsync(candleWriter, flushMain, flushCandles, token);
             }
             catch
             {
@@ -499,42 +445,31 @@ public sealed class AlgopackCurrentDayService : BackgroundService
         {
             await _pageReader.ReadPagesAsync(
                 method, query, spec.RootKey, spec.InputColumns, pagination,
-                dayRange: null, secid, operationTags,
-                statsWriter, candleWriter,
-                lastSourceTime, ingestPriority: 0,
-                state, BeforeFetch, AfterPage, fetchCts.Token);
+                dayRange: null, secid, operationTags, writer, candleWriter,
+                lastSourceTime, ingestPriority: 0, state, AfterPage, ct, _instrumentFetchTimeout);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
         }
-        catch (OperationCanceledException) when (fetchCts.IsCancellationRequested && !betweenPageFailure)
+        catch (ProjectTraiding.Moex.Clients.Errors.MoexTimeoutException exception)
+            when (!betweenPageFailure && exception.TimeoutSource == "instrument_fetch")
         {
-            StopFetchTimer();
             AlgopackCurrentDayLogMessages.InstrumentFetchTimedOut(
                 _logger, secid, market, spec.DataKind, _instrumentFetchTimeout);
-            fetchFailure = new TimeoutException("Не все страницы ALGOPACK получены до истечения времени.");
+            fetchFailure = exception;
         }
-        catch (TimeoutException ex) when (!betweenPageFailure)
+        catch (Exception exception) when (!betweenPageFailure)
         {
-            StopFetchTimer();
-            fetchFailure = ex;
-        }
-        catch (Exception ex) when (!betweenPageFailure)
-        {
-            StopFetchTimer();
-            fetchFailure = ex;
-        }
-        finally
-        {
-            StopFetchTimer();
+            fetchFailure = exception;
         }
 
         ct.ThrowIfCancellationRequested();
         try
         {
-            rowsInsertedReported += await FlushTradeStatsWritersAsync(
-                statsWriter, candleWriter, flushStats: true, flushCandles: true, ct);
+            rowsInsertedReported += candleWriter is null
+                ? await writer.FlushAsync(ct)
+                : await writer.FlushWithAsync(candleWriter, true, true, ct);
         }
         catch (Exception flushFailure) when (fetchFailure is not null && !ct.IsCancellationRequested)
         {
@@ -542,130 +477,6 @@ public sealed class AlgopackCurrentDayService : BackgroundService
                 "Ошибка чтения ALGOPACK и последующая ошибка отправки уже разобранных строк.",
                 fetchFailure, flushFailure);
         }
-        ClickHouseWriterLogMessages.RangeWritten(_logger, secid, state.RowsRead, rowsInsertedReported);
-
-        if (fetchFailure is null
-            && state.SignificantSkippedRows == 0
-            && state.MaxAcceptedSourceTime is DateTime maxSourceTime)
-        {
-            await _cursorWriter.UpsertAsync(
-                secid, market, boardId, spec.DataKind, spec.CandleInterval,
-                maxSourceTime, lastTradeNo: null, ct);
-        }
-
-        if (fetchFailure is not null)
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(fetchFailure).Throw();
-        if (state.SignificantSkippedRows > 0)
-            throw new InvalidOperationException("Данные ALGOPACK обработаны частично.");
-
-    }
-
-    private async Task ProcessHistoricalInstrumentAsync<
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TRow>(
-        MoexSeriesSpec spec,
-        string method,
-        IReadOnlyDictionary<string, string> query,
-        PaginationKind pagination,
-        string secid,
-        string market,
-        string boardId,
-        DateTime? lastSourceTime,
-        ProtobufBatchWriter<TRow> writer,
-        MoexOperationTags operationTags,
-        CancellationToken ct)
-        where TRow : struct
-    {
-        MoexReadState state = new(_logger, operationTags, secid, lastSourceTime);
-        Exception? fetchFailure = null;
-        long rowsInsertedReported = 0;
-        TimeSpan fetchBudgetRemaining = _instrumentFetchTimeout;
-        bool betweenPageFailure = false;
-
-        using (CancellationTokenSource fetchCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
-        {
-            Stopwatch? fetchTimer = null;
-
-            void StopFetchTimer()
-            {
-                if (fetchTimer is { IsRunning: true })
-                {
-                    fetchTimer.Stop();
-                    fetchBudgetRemaining -= fetchTimer.Elapsed;
-                }
-                if (!fetchCts.IsCancellationRequested)
-                    fetchCts.CancelAfter(Timeout.InfiniteTimeSpan);
-            }
-
-            void BeforeFetch()
-            {
-                ct.ThrowIfCancellationRequested();
-                if (fetchBudgetRemaining <= TimeSpan.Zero || fetchCts.IsCancellationRequested)
-                {
-                    AlgopackCurrentDayLogMessages.InstrumentFetchTimedOut(
-                        _logger, secid, market, spec.DataKind, _instrumentFetchTimeout);
-                    throw new TimeoutException("Не все страницы ALGOPACK получены до истечения времени.");
-                }
-                fetchCts.CancelAfter(fetchBudgetRemaining);
-                fetchTimer = Stopwatch.StartNew();
-            }
-
-            async ValueTask AfterPage(CancellationToken token)
-            {
-                StopFetchTimer();
-                if (writer.RowCount >= _batchSize)
-                {
-                    try { rowsInsertedReported += await writer.FlushAsync(token); }
-                    catch { betweenPageFailure = true; throw; }
-                }
-            }
-
-            try
-            {
-                await _pageReader.ReadPagesAsync(
-                    method, query, spec.RootKey, spec.InputColumns, pagination,
-                    dayRange: null, secid, operationTags,
-                    writer, candleWriter: null,
-                    lastSourceTime, ingestPriority: 0,
-                    state, BeforeFetch, AfterPage, fetchCts.Token);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (OperationCanceledException) when (fetchCts.IsCancellationRequested && !betweenPageFailure)
-            {
-                StopFetchTimer();
-                AlgopackCurrentDayLogMessages.InstrumentFetchTimedOut(
-                    _logger, secid, market, spec.DataKind, _instrumentFetchTimeout);
-                fetchFailure = new TimeoutException("Не все страницы ALGOPACK получены до истечения времени.");
-            }
-            catch (TimeoutException ex) when (!betweenPageFailure)
-            {
-                StopFetchTimer();
-                fetchFailure = ex;
-            }
-            catch (Exception ex) when (!betweenPageFailure)
-            {
-                StopFetchTimer();
-                fetchFailure = ex;
-            }
-            finally
-            {
-                StopFetchTimer();
-            }
-        }
-
-        if (writer.RowCount > 0)
-        {
-            try { rowsInsertedReported += await writer.FlushAsync(ct); }
-            catch (Exception flushFailure) when (fetchFailure is not null && !ct.IsCancellationRequested)
-            {
-                throw new AggregateException(
-                    "Ошибка чтения ALGOPACK и последующая ошибка отправки уже разобранных строк.",
-                    fetchFailure, flushFailure);
-            }
-        }
-
         ClickHouseWriterLogMessages.RangeWritten(_logger, secid, state.RowsRead, rowsInsertedReported);
         if (fetchFailure is null && state.SignificantSkippedRows == 0 && state.ReadErrorCount == 0
             && state.MaxAcceptedSourceTime is DateTime maxSourceTime)
@@ -678,79 +489,6 @@ public sealed class AlgopackCurrentDayService : BackgroundService
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(fetchFailure).Throw();
         if (state.SignificantSkippedRows > 0 || state.ReadErrorCount > 0)
             throw new InvalidOperationException("Данные ALGOPACK обработаны частично.");
-    }
-
-    private static async Task<long> FlushTradeStatsWritersAsync<
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TRow>(
-        ProtobufBatchWriter<TRow> statsWriter,
-        ProtobufBatchWriter<CandleRow> candleWriter,
-        bool flushStats,
-        bool flushCandles,
-        CancellationToken ct)
-        where TRow : struct
-    {
-        long statsInserted = 0;
-        List<Exception>? failures = null;
-
-        if (flushStats && statsWriter.RowCount > 0)
-        {
-            try
-            {
-                statsInserted = await statsWriter.FlushAsync(ct);
-            }
-            catch (Exception ex)
-            {
-                (failures ??= []).Add(ex);
-            }
-        }
-
-        if (flushCandles && candleWriter.RowCount > 0)
-        {
-            try
-            {
-                _ = await candleWriter.FlushAsync(ct);
-            }
-            catch (Exception ex)
-            {
-                (failures ??= []).Add(ex);
-            }
-        }
-
-        if (ct.IsCancellationRequested
-            && failures is { Count: > 0 }
-            && failures[0] is OperationCanceledException)
-        {
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failures[0]).Throw();
-        }
-
-        if (failures is { Count: 1 })
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failures[0]).Throw();
-        if (failures is { Count: > 1 })
-            throw new AggregateException("Обе вставки TradeStats завершились с ошибкой.", failures);
-
-        return statsInserted;
-    }
-
-    private static MoexSeriesSpec? FindSpec(string dataKind, string market)
-    {
-        for (int i = 0; i < CurrentDaySpecs.Length; i++)
-        {
-            MoexSeriesSpec spec = CurrentDaySpecs[i];
-            if (spec.DataKind == dataKind && spec.Market == market)
-                return spec;
-        }
-
-        return null;
-    }
-
-    private static string GetBoardId(string market)
-    {
-        if (market == StockMarket)
-            return StockBoardId;
-        if (market == FuturesMarket)
-            return FuturesBoardId;
-
-        throw new InvalidOperationException($"Неизвестный рынок ALGOPACK: '{market}'.");
     }
 
     private sealed class PeriodicKind

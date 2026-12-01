@@ -161,7 +161,7 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                     method, MoexRequestBuilder.CreateTradesQuery(state.Market, state.AfterTradeNo),
                     "trades", columns, PaginationKind.None, dayRange: null, secid, operationTags,
                     writer, candleWriter: null, lastSourceTime: null, ingestPriority: 0,
-                    readState, beforeRequest: null, afterPage: null, commitCt, _instrumentFetchTimeout);
+                    readState, afterPage: null, commitCt, _instrumentFetchTimeout);
                 if (writer.RowCount > 0)
                 {
                     long insertedRows = await writer.FlushAsync(commitCt);
@@ -261,13 +261,13 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                     method, query, "trades", MoexColumnSets.TradesStock, PaginationKind.None,
                     dayRange: null, instrument.Secid, operationTags, writer: null, candleWriter: null,
                     lastSourceTime: null, ingestPriority: 0, readState,
-                    beforeRequest: null, afterPage: null, ct, _instrumentFetchTimeout);
+                    afterPage: null, ct, _instrumentFetchTimeout);
             else if (instrument.Market == MoexMarkets.Futures)
                 await pageReader.ReadPagesAsync<RealtimeFuturesTradeRow>(
                     method, query, "trades", MoexColumnSets.TradesFutures, PaginationKind.None,
                     dayRange: null, instrument.Secid, operationTags, writer: null, candleWriter: null,
                     lastSourceTime: null, ingestPriority: 0, readState,
-                    beforeRequest: null, afterPage: null, ct, _instrumentFetchTimeout);
+                    afterPage: null, ct, _instrumentFetchTimeout);
             if (readState.RowsSkipped > 0)
                 throw new InvalidOperationException("Хвост сделок обработан частично.");
             if (readState.LastTradeNo is not long tradeNo)

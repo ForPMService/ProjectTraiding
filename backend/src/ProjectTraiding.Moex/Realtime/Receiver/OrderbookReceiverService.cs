@@ -110,7 +110,7 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                     method, MoexRequestBuilder.OrderbookQueryParams, "orderbook", MoexColumnSets.Orderbook,
                     PaginationKind.None, dayRange: null, secid, operationTags,
                     writer, candleWriter: null, lastSourceTime: null, ingestPriority: 0,
-                    readState, beforeRequest: null, afterPage: null, commitCt, _instrumentFetchTimeout);
+                    readState, afterPage: null, commitCt, _instrumentFetchTimeout);
                 if (readState.RowsSkipped > 0)
                     throw new InvalidOperationException("Снимок стакана обработан частично.");
                 if (writer.RowCount > 0)

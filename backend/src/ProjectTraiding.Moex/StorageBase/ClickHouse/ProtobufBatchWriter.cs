@@ -102,6 +102,32 @@ public sealed class ProtobufBatchWriter<[DynamicallyAccessedMembers(DynamicallyA
         return insertedRows;
     }
 
+    internal async Task<long> FlushWithAsync<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TOther>(
+        ProtobufBatchWriter<TOther> other, bool flushThis, bool flushOther,
+        CancellationToken cancellationToken)
+        where TOther : struct
+    {
+        long statsInserted = 0;
+        List<Exception>? failures = null;
+        if (flushThis && RowCount > 0)
+        {
+            try { statsInserted = await FlushAsync(cancellationToken); }
+            catch (Exception ex) { (failures ??= []).Add(ex); }
+        }
+        if (flushOther && other.RowCount > 0)
+        {
+            try { _ = await other.FlushAsync(cancellationToken); }
+            catch (Exception ex) { (failures ??= []).Add(ex); }
+        }
+        if (cancellationToken.IsCancellationRequested && failures is { Count: > 0 }
+            && failures[0] is OperationCanceledException)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failures[0]).Throw();
+        if (failures is { Count: 1 }) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failures[0]).Throw();
+        if (failures is { Count: > 1 }) throw new AggregateException("Обе вставки TradeStats завершились с ошибкой.", failures);
+        return statsInserted;
+    }
+
     private void WriteVarint(ulong value)
     {
         Span<byte> span = _buffer.GetSpan(10);
