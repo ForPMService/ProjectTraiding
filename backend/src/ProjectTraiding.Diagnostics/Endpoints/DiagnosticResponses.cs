@@ -1,6 +1,8 @@
 using System.Buffers;
 using System.Text;
 using System.Text.Json;
+using ProjectTraiding.Moex.HttpNew.Clients;
+using ProjectTraiding.Moex.Infrastructure.Buffers;
 
 namespace ProjectTraiding.Diagnostics.Endpoints
 {
@@ -11,6 +13,21 @@ namespace ProjectTraiding.Diagnostics.Endpoints
     /// </summary>
     internal static class DiagnosticResponses
     {
+        internal static async Task<IResult> GetMoexResponseAsync(
+            MoexHttpClient client,
+            string clientName,
+            string method,
+            IReadOnlyDictionary<string, string>? queryParams,
+            bool checkStatus,
+            CancellationToken ct)
+        {
+            using RentedBuffer body = checkStatus
+                ? await client.GetAsync(clientName, method, queryParams, ct)
+                : await client.GetRawAsync(clientName, method, queryParams, ct);
+
+            return Results.Text(Encoding.UTF8.GetString(body.Span), "application/json");
+        }
+
         internal static IResult CreateDiagnosticError(
             int statusCode,
             string source,

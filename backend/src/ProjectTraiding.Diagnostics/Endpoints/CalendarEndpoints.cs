@@ -1,5 +1,5 @@
 using ProjectTraiding.CustomFeatures.Clients;
-using ProjectTraiding.Moex.Clients;
+using ProjectTraiding.Moex.HttpNew.Clients;
 
 
 namespace ProjectTraiding.Diagnostics.Endpoints
@@ -30,7 +30,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
                 string? source,
                 HttpRequest request,
                 CalendarApimClient calendarClient,
-                MoexHttpIssClient issClient,
+                MoexHttpClient issClient,
                 CancellationToken ct) =>
             {
                 return await ExecuteSelectableRawAsync(
@@ -42,7 +42,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
                 string? source,
                 HttpRequest request,
                 CalendarApimClient calendarClient,
-                MoexHttpIssClient issClient,
+                MoexHttpClient issClient,
                 CancellationToken ct) =>
             {
                 return await ExecuteSelectableRawAsync(
@@ -54,7 +54,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
                 string? source,
                 HttpRequest request,
                 CalendarApimClient calendarClient,
-                MoexHttpIssClient issClient,
+                MoexHttpClient issClient,
                 CancellationToken ct) =>
             {
                 return await ExecuteSelectableRawAsync(
@@ -66,7 +66,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
                 string? source,
                 HttpRequest request,
                 CalendarApimClient calendarClient,
-                MoexHttpIssClient issClient,
+                MoexHttpClient issClient,
                 CancellationToken ct) =>
             {
                 return await ExecuteSelectableRawAsync(
@@ -78,7 +78,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
                 string? source,
                 HttpRequest request,
                 CalendarApimClient calendarClient,
-                MoexHttpIssClient issClient,
+                MoexHttpClient issClient,
                 CancellationToken ct) =>
             {
                 return await ExecuteSelectableRawAsync(
@@ -90,7 +90,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
                 string? source,
                 HttpRequest request,
                 CalendarApimClient calendarClient,
-                MoexHttpIssClient issClient,
+                MoexHttpClient issClient,
                 CancellationToken ct) =>
             {
                 return await ExecuteSelectableRawAsync(
@@ -100,7 +100,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
 
             diagnosticsGroup.MapGet("/raw/history/stock/listing", async (
                 HttpRequest request,
-                MoexHttpIssClient issClient,
+                MoexHttpClient issClient,
                 CancellationToken ct) =>
             {
                 return await ExecuteIssRawAsync(
@@ -110,7 +110,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
 
             diagnosticsGroup.MapGet("/raw/history/futures/listing", async (
                 HttpRequest request,
-                MoexHttpIssClient issClient,
+                MoexHttpClient issClient,
                 CancellationToken ct) =>
             {
                 return await ExecuteIssRawAsync(
@@ -121,7 +121,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
             diagnosticsGroup.MapGet("/raw/history/stock/listing/{board}", async (
                 string board,
                 HttpRequest request,
-                MoexHttpIssClient issClient,
+                MoexHttpClient issClient,
                 CancellationToken ct) =>
             {
                 if (!DiagnosticResponses.IsSafePathSegment(board))
@@ -137,7 +137,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
             diagnosticsGroup.MapGet("/raw/history/futures/listing/{board}", async (
                 string board,
                 HttpRequest request,
-                MoexHttpIssClient issClient,
+                MoexHttpClient issClient,
                 CancellationToken ct) =>
             {
                 if (!DiagnosticResponses.IsSafePathSegment(board))
@@ -152,7 +152,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
 
             diagnosticsGroup.MapGet("/raw/history/stock/sessions", async (
                 HttpRequest request,
-                MoexHttpIssClient issClient,
+                MoexHttpClient issClient,
                 CancellationToken ct) =>
             {
                 return await ExecuteIssRawAsync(
@@ -163,7 +163,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
             diagnosticsGroup.MapGet("/raw/engine/{engine}", async (
                 string engine,
                 HttpRequest request,
-                MoexHttpIssClient issClient,
+                MoexHttpClient issClient,
                 CancellationToken ct) =>
             {
                 if (!DiagnosticResponses.IsSafePathSegment(engine))
@@ -179,7 +179,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
                 string? source,
                 HttpRequest request,
                 CalendarApimClient calendarClient,
-                MoexHttpIssClient issClient,
+                MoexHttpClient issClient,
                 CancellationToken ct) =>
             {
                 return await ExecuteSelectableRawAsync(
@@ -208,7 +208,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
             string? source,
             HttpRequest request,
             CalendarApimClient calendarClient,
-            MoexHttpIssClient issClient,
+            MoexHttpClient issClient,
             string method,
             CancellationToken ct)
         {
@@ -227,10 +227,12 @@ namespace ProjectTraiding.Diagnostics.Endpoints
 
             try
             {
-                string raw = useIss
-                    ? await issClient.GetRaw(method, queryParams, ct)
-                    : await calendarClient.GetRaw(method, queryParams, ct);
+                if (useIss)
+                    return await DiagnosticResponses.GetMoexResponseAsync(
+                        issClient, MoexHttpClientNames.CatalogIss, method, queryParams,
+                        checkStatus: false, ct: ct);
 
+                string raw = await calendarClient.GetRaw(method, queryParams, ct);
                 return Results.Text(raw, "application/json");
             }
             catch (Exception ex)
@@ -243,7 +245,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
             string kind,
             string market,
             HttpRequest request,
-            MoexHttpIssClient issClient,
+            MoexHttpClient issClient,
             string method,
             CancellationToken ct)
         {
@@ -252,8 +254,9 @@ namespace ProjectTraiding.Diagnostics.Endpoints
 
             try
             {
-                string raw = await issClient.GetRaw(method, queryParams, ct);
-                return Results.Text(raw, "application/json");
+                return await DiagnosticResponses.GetMoexResponseAsync(
+                    issClient, MoexHttpClientNames.CatalogIss, method, queryParams,
+                    checkStatus: false, ct: ct);
             }
             catch (Exception ex)
             {

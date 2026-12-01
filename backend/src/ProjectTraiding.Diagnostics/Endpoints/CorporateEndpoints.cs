@@ -1,4 +1,4 @@
-using ProjectTraiding.Moex.Clients;
+using ProjectTraiding.Moex.HttpNew.Clients;
 
 
 namespace ProjectTraiding.Diagnostics.Endpoints
@@ -23,7 +23,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
 
             diagnosticsGroup.MapGet("/raw/corporate/splits", async (
                 HttpRequest request,
-                MoexHttpIssClient issClient,
+                MoexHttpClient issClient,
                 CancellationToken ct) =>
             {
                 return await ExecuteIssRawAsync(
@@ -33,7 +33,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
 
             diagnosticsGroup.MapGet("/raw/corporate/ir-calendar", async (
                 HttpRequest request,
-                MoexHttpIssClient issClient,
+                MoexHttpClient issClient,
                 CancellationToken ct) =>
             {
                 return await ExecuteIssRawAsync(
@@ -43,7 +43,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
 
             diagnosticsGroup.MapGet("/raw/corporate/corp-actions", async (
                 HttpRequest request,
-                MoexHttpIssClient issClient,
+                MoexHttpClient issClient,
                 CancellationToken ct) =>
             {
                 return await ExecuteIssRawAsync(
@@ -53,7 +53,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
 
             diagnosticsGroup.MapGet("/raw/corporate/dividends", async (
                 HttpRequest request,
-                MoexHttpIssClient issClient,
+                MoexHttpClient issClient,
                 CancellationToken ct) =>
             {
                 return await ExecuteIssRawAsync(
@@ -67,7 +67,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
             diagnosticsGroup.MapGet("/raw/corporate/security-dividends/{ticker}", async (
                 string ticker,
                 HttpRequest request,
-                MoexHttpIssClient issClient,
+                MoexHttpClient issClient,
                 CancellationToken ct) =>
             {
                 if (!DiagnosticResponses.IsSafePathSegment(ticker))
@@ -87,7 +87,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
             string kind,
             string market,
             HttpRequest request,
-            MoexHttpIssClient issClient,
+            MoexHttpClient issClient,
             string method,
             CancellationToken ct)
         {
@@ -95,8 +95,9 @@ namespace ProjectTraiding.Diagnostics.Endpoints
 
             try
             {
-                string raw = await issClient.GetRaw(method, queryParams, ct);
-                return Results.Text(raw, "application/json");
+                return await DiagnosticResponses.GetMoexResponseAsync(
+                    issClient, MoexHttpClientNames.CatalogIss, method, queryParams,
+                    checkStatus: false, ct: ct);
             }
             catch (Exception ex)
             {

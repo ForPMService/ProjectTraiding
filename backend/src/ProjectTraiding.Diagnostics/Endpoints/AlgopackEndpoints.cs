@@ -1,4 +1,4 @@
-using ProjectTraiding.Moex.Clients;
+using ProjectTraiding.Moex.HttpNew.Clients;
 using ProjectTraiding.Moex.Infrastructure.Telemetry;
 using ProjectTraiding.Moex.Series;
 using Microsoft.AspNetCore.Mvc;
@@ -26,7 +26,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
                 [FromQuery(Name = "iss.reverse")] int? reverse,
                 int? start,
                 int? latest,
-                MoexHttpAlgClient client,
+                MoexHttpClient client,
                 CancellationToken ct) =>
             {
                 string? validationMessage = ValidateRangeRequest(ticker, from, till);
@@ -50,7 +50,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
                 [FromQuery(Name = "iss.reverse")] int? reverse,
                 int? start,
                 int? latest,
-                MoexHttpAlgClient client,
+                MoexHttpClient client,
                 CancellationToken ct) =>
             {
                 string? validationMessage = ValidateRangeRequest(ticker, from, till);
@@ -73,7 +73,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
                 string? till,
                 int? latest,
                 int? start,
-                MoexHttpAlgClient client,
+                MoexHttpClient client,
                 CancellationToken ct) =>
             {
                 string? validationMessage = ValidateRangeRequest(ticker, from, till);
@@ -94,7 +94,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
                 string? till,
                 int? latest,
                 int? start,
-                MoexHttpAlgClient client,
+                MoexHttpClient client,
                 CancellationToken ct) =>
             {
                 string? validationMessage = ValidateRangeRequest(ticker, from, till);
@@ -115,7 +115,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
                 string? till,
                 int? latest,
                 int? start,
-                MoexHttpAlgClient client,
+                MoexHttpClient client,
                 CancellationToken ct) =>
             {
                 string? validationMessage = ValidateRangeRequest(ticker, from, till);
@@ -136,7 +136,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
                 string? till,
                 int? latest,
                 int? start,
-                MoexHttpAlgClient client,
+                MoexHttpClient client,
                 CancellationToken ct) =>
             {
                 string? validationMessage = ValidateRangeRequest(ticker, from, till);
@@ -157,7 +157,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
                 string? till,
                 int? latest,
                 int? start,
-                MoexHttpAlgClient client,
+                MoexHttpClient client,
                 CancellationToken ct) =>
             {
                 string? validationMessage = ValidateRangeRequest(ticker, from, till);
@@ -178,7 +178,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
                 string? till,
                 int? latest,
                 int? start,
-                MoexHttpAlgClient client,
+                MoexHttpClient client,
                 CancellationToken ct) =>
             {
                 string? validationMessage = ValidateRangeRequest(ticker, from, till);
@@ -199,7 +199,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
                 string? till,
                 int? latest,
                 int? start,
-                MoexHttpAlgClient client,
+                MoexHttpClient client,
                 CancellationToken ct) =>
             {
                 string? validationMessage = ValidateRangeRequest(ticker, from, till);
@@ -220,7 +220,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
                 string? till,
                 int? latest,
                 int? start,
-                MoexHttpAlgClient client,
+                MoexHttpClient client,
                 CancellationToken ct) =>
             {
                 string? validationMessage = ValidateRangeRequest(ticker, from, till);
@@ -241,7 +241,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
                 string? till,
                 int? latest,
                 int? start,
-                MoexHttpAlgClient client,
+                MoexHttpClient client,
                 CancellationToken ct) =>
             {
                 string? validationMessage = ValidateRangeRequest(ticker, from, till);
@@ -262,7 +262,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
                 string? till,
                 int? latest,
                 int? start,
-                MoexHttpAlgClient client,
+                MoexHttpClient client,
                 CancellationToken ct) =>
             {
                 string? validationMessage = ValidateRangeRequest(ticker, from, till);
@@ -284,15 +284,16 @@ namespace ProjectTraiding.Diagnostics.Endpoints
             string kind,
             string market,
             string ticker,
-            MoexHttpAlgClient client,
+            MoexHttpClient client,
             string method,
             Dictionary<string, string> queryParams,
             CancellationToken ct)
         {
             try
             {
-                string raw = await client.GetRaw(method, queryParams, ct);
-                return Results.Text(raw, "application/json");
+                return await DiagnosticResponses.GetMoexResponseAsync(
+                    client, MoexHttpClientNames.History, method, queryParams,
+                    checkStatus: false, ct: ct);
             }
             catch (Exception ex)
             {

@@ -1,4 +1,4 @@
-using ProjectTraiding.Moex.Clients;
+using ProjectTraiding.Moex.HttpNew.Clients;
 using Microsoft.AspNetCore.Mvc;
 
 namespace ProjectTraiding.Diagnostics.Endpoints
@@ -20,22 +20,24 @@ namespace ProjectTraiding.Diagnostics.Endpoints
 
             group.MapGet("/raw/orderbook-stock/{ticker}", async (
                 string ticker,
-                MoexRealtimeRestClient client,
+                MoexHttpClient client,
                 CancellationToken ct) =>
             {
                 string url = $"/engines/stock/markets/shares/boards/TQBR/securities/{ticker}/orderbook.json";
-                string raw = await client.GetRawSectionAsync(url, cancellationToken: ct);
-                return Results.Text(raw, "application/json");
+                return await DiagnosticResponses.GetMoexResponseAsync(
+                    client, MoexHttpClientNames.History, url, null,
+                    checkStatus: true, ct: ct);
             });
 
             group.MapGet("/raw/orderbook-futures/{ticker}", async (
                 string ticker,
-                MoexRealtimeRestClient client,
+                MoexHttpClient client,
                 CancellationToken ct) =>
             {
                 string url = $"/engines/futures/markets/forts/boards/RFUD/securities/{ticker}/orderbook.json";
-                string raw = await client.GetRawSectionAsync(url, cancellationToken: ct);
-                return Results.Text(raw, "application/json");
+                return await DiagnosticResponses.GetMoexResponseAsync(
+                    client, MoexHttpClientNames.History, url, null,
+                    checkStatus: true, ct: ct);
             });
 
             group.MapGet("/raw/trades-stock/{ticker}", async (
@@ -45,7 +47,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
                 int? start,
                 int? latest,
                 [FromQuery(Name = "next_trade")] int? nextTrade,
-                MoexRealtimeRestClient client,
+                MoexHttpClient client,
                 CancellationToken ct) =>
             {
                 string? validationMessage = ValidateTradeParameters(tradeno, null, reversed, start, latest, nextTrade);
@@ -54,8 +56,9 @@ namespace ProjectTraiding.Diagnostics.Endpoints
 
                 string url = $"/engines/stock/markets/shares/boards/TQBR/securities/{ticker}/trades.json";
                 Dictionary<string, string> queryParams = CreateTradeQuery(tradeno, null, reversed, start, latest, nextTrade);
-                string raw = await client.GetRawSectionAsync(url, queryParams, ct);
-                return Results.Text(raw, "application/json");
+                return await DiagnosticResponses.GetMoexResponseAsync(
+                    client, MoexHttpClientNames.History, url, queryParams,
+                    checkStatus: true, ct: ct);
             });
 
             group.MapGet("/raw/trades-futures/{ticker}", async (
@@ -66,7 +69,7 @@ namespace ProjectTraiding.Diagnostics.Endpoints
                 int? start,
                 int? latest,
                 [FromQuery(Name = "next_trade")] int? nextTrade,
-                MoexRealtimeRestClient client,
+                MoexHttpClient client,
                 CancellationToken ct) =>
             {
                 string? validationMessage = ValidateTradeParameters(tradeno, recno, reversed, start, latest, nextTrade);
@@ -75,15 +78,16 @@ namespace ProjectTraiding.Diagnostics.Endpoints
 
                 string url = $"/engines/futures/markets/forts/boards/RFUD/securities/{ticker}/trades.json";
                 Dictionary<string, string> queryParams = CreateTradeQuery(tradeno, recno, reversed, start, latest, nextTrade);
-                string raw = await client.GetRawSectionAsync(url, queryParams, ct);
-                return Results.Text(raw, "application/json");
+                return await DiagnosticResponses.GetMoexResponseAsync(
+                    client, MoexHttpClientNames.History, url, queryParams,
+                    checkStatus: true, ct: ct);
             });
 
             // ── MarketStatistics: Raw ──
 
             group.MapGet("/raw/market-statistics-securities-stock/{ticker}", async (
                 string ticker,
-                MoexRealtimeRestClient client,
+                MoexHttpClient client,
                 CancellationToken ct) =>
             {
                 string url = $"/engines/stock/markets/shares/boards/TQBR/securities/{ticker}.json";
@@ -92,13 +96,14 @@ namespace ProjectTraiding.Diagnostics.Endpoints
                     ["iss.only"] = "securities",
                     ["iss.meta"] = "off",
                 };
-                string raw = await client.GetRawSectionAsync(url, queryParams, ct);
-                return Results.Text(raw, "application/json");
+                return await DiagnosticResponses.GetMoexResponseAsync(
+                    client, MoexHttpClientNames.History, url, queryParams,
+                    checkStatus: true, ct: ct);
             });
 
             group.MapGet("/raw/market-statistics-securities-futures/{ticker}", async (
                 string ticker,
-                MoexRealtimeRestClient client,
+                MoexHttpClient client,
                 CancellationToken ct) =>
             {
                 string url = $"/engines/futures/markets/forts/boards/RFUD/securities/{ticker}.json";
@@ -107,13 +112,14 @@ namespace ProjectTraiding.Diagnostics.Endpoints
                     ["iss.only"] = "securities",
                     ["iss.meta"] = "off",
                 };
-                string raw = await client.GetRawSectionAsync(url, queryParams, ct);
-                return Results.Text(raw, "application/json");
+                return await DiagnosticResponses.GetMoexResponseAsync(
+                    client, MoexHttpClientNames.History, url, queryParams,
+                    checkStatus: true, ct: ct);
             });
 
             raw.MapGet("/market-statistics-marketdata-stock/{ticker}", async (
                 string ticker,
-                MoexRealtimeRestClient client,
+                MoexHttpClient client,
                 CancellationToken ct) =>
             {
                 string url = $"/engines/stock/markets/shares/boards/TQBR/securities/{ticker}.json";
@@ -122,13 +128,14 @@ namespace ProjectTraiding.Diagnostics.Endpoints
                     ["iss.only"] = "marketdata",
                     ["iss.meta"] = "off",
                 };
-                string raw = await client.GetRawSectionAsync(url, queryParams, ct);
-                return Results.Text(raw, "application/json");
+                return await DiagnosticResponses.GetMoexResponseAsync(
+                    client, MoexHttpClientNames.History, url, queryParams,
+                    checkStatus: true, ct: ct);
             });
 
             raw.MapGet("/market-statistics-marketdata-futures/{ticker}", async (
                 string ticker,
-                MoexRealtimeRestClient client,
+                MoexHttpClient client,
                 CancellationToken ct) =>
             {
                 string url = $"/engines/futures/markets/forts/boards/RFUD/securities/{ticker}.json";
@@ -137,8 +144,9 @@ namespace ProjectTraiding.Diagnostics.Endpoints
                     ["iss.only"] = "marketdata",
                     ["iss.meta"] = "off",
                 };
-                string raw = await client.GetRawSectionAsync(url, queryParams, ct);
-                return Results.Text(raw, "application/json");
+                return await DiagnosticResponses.GetMoexResponseAsync(
+                    client, MoexHttpClientNames.History, url, queryParams,
+                    checkStatus: true, ct: ct);
             });
             return routes;
         }
