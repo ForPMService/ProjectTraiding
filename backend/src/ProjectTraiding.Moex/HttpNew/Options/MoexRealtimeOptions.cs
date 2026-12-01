@@ -9,4 +9,10 @@ public sealed class MoexRealtimeOptions
     /// Общий флаг четырёх фоновых служб приёма текущих данных MOEX.
     /// </summary>
     public bool Enabled { get; set; }
+
+    /// <summary>
+    /// Допустимая пауза между успешными опросами инструмента, выраженная
+    /// в периодах опроса конкретного приёмника.
+    /// </summary>
+    public int RealtimeStalePollIntervals { get; set; } = 5;
 }

@@ -13,7 +13,6 @@ using ProjectTraiding.Management.DependencyInjection;
 using ProjectTraiding.Moex.HttpNew.Clients;
 using ProjectTraiding.Moex.Infrastructure.DependencyInjection;
 using ProjectTraiding.Moex.Infrastructure.Telemetry;
-using ProjectTraiding.Moex.Options;
 using ProjectTraiding.Moex.StorageBase.Postgres;
 using ProjectTraiding.Observability.Infrastructure.DependencyInjection;
 using ProjectTraiding.Telegram;
@@ -27,7 +26,6 @@ builder.AddProjectTraidingObservability(
     meters: [MoexTelemetry.MeterName],
     droppedActivityNamePrefixes: [MoexTelemetry.RealtimeActivityNamePrefix]);
 
-builder.Services.AddMoexClients(builder.Configuration);
 builder.Services.AddMoexHttpNewClients(builder.Configuration);
 builder.Services.AddClickHouse(builder.Configuration);
 builder.Services.AddPostgre(builder.Configuration);
@@ -54,12 +52,6 @@ builder.Services.AddProjectTraidingRateLimiter();
 
 var app = builder.Build();
 using IServiceScope startupScope = app.Services.CreateScope();
-MoexOptions moexOptions = startupScope.ServiceProvider
-    .GetRequiredService<IOptions<MoexOptions>>().Value;
-ILogger<Program> startupLogger = startupScope.ServiceProvider
-    .GetRequiredService<ILogger<Program>>();
-MoexOptionsValidator.ValidateAndLog(moexOptions, startupLogger);
-
 CalendarSourceOptions calendarSourceOptions = startupScope.ServiceProvider
     .GetRequiredService<IOptions<CalendarSourceOptions>>().Value;
 CalendarSourceOptionsValidator.Validate(calendarSourceOptions);

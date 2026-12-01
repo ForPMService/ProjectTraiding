@@ -92,8 +92,13 @@ public static class MoexOptionsRegistration
             {
                 CheckRealtimeKeys(realtime, series, seriesNames);
                 options.Enabled = realtime.GetValue<bool>(nameof(MoexRealtimeOptions.Enabled));
+                options.RealtimeStalePollIntervals = realtime.GetValue(
+                    nameof(MoexRealtimeOptions.RealtimeStalePollIntervals),
+                    options.RealtimeStalePollIntervals);
             })
             .Validate(options => realtime["Enabled"] is not null, "Moex:Realtime:Enabled is required.")
+            .Validate(options => options.RealtimeStalePollIntervals > 0,
+                "Moex:Realtime:RealtimeStalePollIntervals must be positive.")
             .ValidateOnStart();
 
         string[] profiles = ["History", "Realtime", "Catalog"];
@@ -195,7 +200,8 @@ public static class MoexOptionsRegistration
     {
         foreach (IConfigurationSection child in realtime.GetChildren())
         {
-            if (child.Key.Equals("Enabled", StringComparison.OrdinalIgnoreCase))
+            if (child.Key.Equals("Enabled", StringComparison.OrdinalIgnoreCase)
+                || child.Key.Equals("RealtimeStalePollIntervals", StringComparison.OrdinalIgnoreCase))
             {
                 foreach (IConfigurationSection nested in child.GetChildren())
                     throw new InvalidOperationException($"{nested.Path} is not an allowed setting.");

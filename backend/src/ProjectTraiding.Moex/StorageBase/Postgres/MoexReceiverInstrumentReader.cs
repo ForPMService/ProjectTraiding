@@ -7,7 +7,7 @@ namespace ProjectTraiding.Moex.StorageBase.Postgres
 {
     /// <summary>
     /// Строка инструмента для приёмника: код и рынок. Режим торгов приёмник проставляет
-    /// по рынку (TQBR у акций, RFUD у фьючерсов) — так же, как методы MoexRealtimeRestClient.
+    /// по рынку (TQBR у акций, RFUD у фьючерсов) при формировании запросов.
     /// </summary>
     public readonly record struct ReceiverInstrument(string Secid, string Market);
 

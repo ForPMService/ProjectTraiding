@@ -120,15 +120,6 @@ namespace ProjectTraiding.Moex.Clients
             Level = LogLevel.Debug,
             Message = "MOEX rate limit queued: endpoint={Endpoint}, waitMs={WaitMs}.")]
         public static partial void RateLimitQueued(ILogger logger, string endpoint, double waitMs);
-        [LoggerMessage(
-          EventId = 152,
-          EventName = "MoexOptionsApplied", Level = LogLevel.Information,
-          Message = "MOEX options applied: attemptTimeout={AttemptTimeout}, totalTimeout={TotalTimeout}, bodyReadTimeout={BodyReadTimeout}, maxConns={MaxConns}, algKeyConfigured={AlgKeyConfigured}.")]
-        public static partial void OptionsApplied(
-          ILogger logger,
-          TimeSpan attemptTimeout, TimeSpan totalTimeout, TimeSpan bodyReadTimeout,
-          int maxConns, bool algKeyConfigured);
-
         /// <summary>
         /// Логирует отказ ограничителя частоты: разрешение не получено, запрос в сеть не ушёл.
         /// Уровень предупреждения: это не сбой источника, но и не нормальный режим —

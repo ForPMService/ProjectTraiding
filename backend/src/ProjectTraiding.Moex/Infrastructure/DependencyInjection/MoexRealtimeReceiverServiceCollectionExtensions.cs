@@ -1,7 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
 using ProjectTraiding.Moex.HttpNew.Options;
-using ProjectTraiding.Moex.Options;
 using ProjectTraiding.Moex.Realtime.Receiver;
 using ProjectTraiding.Moex.StorageBase.ClickHouse;
 using ProjectTraiding.Moex.StorageBase.Postgres;
@@ -33,7 +32,7 @@ namespace ProjectTraiding.Moex.Infrastructure.DependencyInjection
 
             services.AddHostedService(sp =>
             {
-                MoexOptions opt = sp.GetRequiredService<IOptions<MoexOptions>>().Value;
+                MoexRealtimeOptions opt = sp.GetRequiredService<IOptions<MoexRealtimeOptions>>().Value;
                 MoexRealtimeSeriesOptions series = sp.GetRequiredService<IOptionsMonitor<MoexRealtimeSeriesOptions>>().Get("trades");
                 return new TradesReceiverService(
                     sp.GetRequiredService<IServiceScopeFactory>(),
@@ -43,7 +42,7 @@ namespace ProjectTraiding.Moex.Infrastructure.DependencyInjection
 
             services.AddHostedService(sp =>
             {
-                MoexOptions opt = sp.GetRequiredService<IOptions<MoexOptions>>().Value;
+                MoexRealtimeOptions opt = sp.GetRequiredService<IOptions<MoexRealtimeOptions>>().Value;
                 MoexRealtimeSeriesOptions series = sp.GetRequiredService<IOptionsMonitor<MoexRealtimeSeriesOptions>>().Get("orderbook");
                 return new OrderbookReceiverService(
                     sp.GetRequiredService<IServiceScopeFactory>(),
@@ -53,7 +52,7 @@ namespace ProjectTraiding.Moex.Infrastructure.DependencyInjection
 
             services.AddHostedService(sp =>
             {
-                MoexOptions opt = sp.GetRequiredService<IOptions<MoexOptions>>().Value;
+                MoexRealtimeOptions opt = sp.GetRequiredService<IOptions<MoexRealtimeOptions>>().Value;
                 MoexRealtimeSeriesOptions series = sp.GetRequiredService<IOptionsMonitor<MoexRealtimeSeriesOptions>>().Get("candles");
                 return new CandlesReceiverService(
                     sp.GetRequiredService<IServiceScopeFactory>(),
