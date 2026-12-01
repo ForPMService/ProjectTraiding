@@ -73,7 +73,7 @@ public sealed class MoexPageReader
         ProtobufBatchWriter<TRow> writer, ProtobufBatchWriter<CandleRow>? candleWriter,
         DateTime? lastSourceTime, uint ingestPriority,
         MoexReadState state, Action? beforeRequest, BetweenPages? afterPage,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, TimeSpan? fetchBudget = null)
         where TRow : struct
     {
         if (inputColumns != ColumnsFor(writer))
@@ -123,9 +123,21 @@ public sealed class MoexPageReader
         int totalRows = 0;
         bool readCursor = pagination == PaginationKind.Cursor;
 
+        using CancellationTokenSource? fetchCts = fetchBudget.HasValue
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
+            : null;
+        TimeSpan remaining = fetchBudget.GetValueOrDefault();
+        bool candlePageBoundary = state.IsRealtimeCandles && pagination == PaginationKind.FixedPage;
+
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (fetchCts is not null)
+            {
+                if (remaining <= TimeSpan.Zero || fetchCts.IsCancellationRequested)
+                    throw new MoexTimeoutException("Истёк бюджет получения инструмента.", method, "instrument_fetch");
+                fetchCts.CancelAfter(remaining);
+            }
             query.TryGetValue("from", out string? pageFrom);
             query.TryGetValue("till", out string? pageTill);
             string pagePosition = pagination switch
@@ -147,7 +159,8 @@ public sealed class MoexPageReader
                 (int SourceRows, PaginationCursorDTO Cursor) page = await ReadPageAsync(
                     clientName, method, query, rootKey, inputColumns, secId, operationTags,
                     state, readCursor, writer, candleWriter, lastSourceTime, ingestPriority,
-                    cancellationToken);
+                    fetchCts?.Token ?? cancellationToken, cancellationToken,
+                    fetchCts is null ? null : remaining);
                 sourceRows = page.SourceRows;
                 cursor = page.Cursor;
             }
@@ -156,11 +169,28 @@ public sealed class MoexPageReader
             {
                 state.RecordReadFailure(day, day, exception.Message);
             }
+            finally
+            {
+                if (fetchCts is not null)
+                {
+                    remaining -= state.LastPageElapsed;
+                    if (!fetchCts.IsCancellationRequested)
+                        fetchCts.CancelAfter(Timeout.InfiniteTimeSpan);
+                }
+            }
 
             pages++;
             totalRows = checked(totalRows + state.PageAcceptedRows);
             MoexLogMessages.PageReceived(
                 _logger, method, pages, state.PageAcceptedRows, state.LastPageElapsed);
+
+            // Свечи подтверждают достигшую порога пачку до проверки предела страниц.
+            // История и ALGOPACK сохраняют прежнюю границу afterPage.
+            if (candlePageBoundary && afterPage is not null)
+                await afterPage(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (fetchCts is not null && (remaining <= TimeSpan.Zero || fetchCts.IsCancellationRequested))
+                throw new MoexTimeoutException("Истёк бюджет получения инструмента.", method, "instrument_fetch");
 
             bool hasNext = MoexPagination.TryNextPage(
                 pagination,
@@ -190,7 +220,7 @@ public sealed class MoexPageReader
             }
 
             state.RecordSkippedDiagnostics();
-            if (afterPage is not null)
+            if (!candlePageBoundary && afterPage is not null)
                 await afterPage(cancellationToken);
             if (!hasNext)
             {
@@ -209,7 +239,7 @@ public sealed class MoexPageReader
         MoexOperationTags operationTags, MoexReadState state, bool readCursor,
         ProtobufBatchWriter<TRow> writer,
         ProtobufBatchWriter<CandleRow>? candleWriter, DateTime? lastSourceTime, uint ingestPriority,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, CancellationToken hostToken, TimeSpan? pageBudget)
         where TRow : struct
     {
         long pageStart = Stopwatch.GetTimestamp();
@@ -222,6 +252,9 @@ public sealed class MoexPageReader
         pageActivity?.SetTag(MoexTelemetryAttributes.Source, operationTags.Source);
         pageActivity?.SetTag(MoexTelemetryAttributes.DataKind, operationTags.DataKind);
         pageActivity?.SetTag(MoexTelemetryAttributes.Market, operationTags.Market);
+        pageActivity?.SetTag(MoexTelemetryAttributes.Secid, secId);
+        if (state.CandleInterval is int interval)
+            pageActivity?.SetTag(MoexTelemetryAttributes.CandleInterval, interval);
         try
         {
             using RentedBuffer body = await _httpClient.GetAsync(
@@ -229,11 +262,17 @@ public sealed class MoexPageReader
             parserStarted = true;
             (int SourceRows, PaginationCursorDTO Cursor) result = ParsePage(
                 body.Span, rootKey, inputColumns, readCursor, secId, writer, candleWriter,
-                lastSourceTime, ingestPriority, state);
+                lastSourceTime, ingestPriority, state, cancellationToken);
             parseSucceeded = true;
             state.LastPageElapsed = Stopwatch.GetElapsedTime(pageStart);
             pageActivity?.SetStatus(ActivityStatusCode.Ok);
             return result;
+        }
+        catch (OperationCanceledException exception) when (!hostToken.IsCancellationRequested && pageBudget.HasValue && cancellationToken.IsCancellationRequested)
+        {
+            pageActivity?.SetStatus(ActivityStatusCode.Error);
+            MoexMetrics.RecordOperationTimeout(in operationTags, Stopwatch.GetElapsedTime(pageStart).TotalSeconds);
+            throw new MoexTimeoutException("Истёк бюджет получения инструмента.", method, "instrument_fetch", exception);
         }
         catch (OperationCanceledException)
         {
@@ -268,7 +307,16 @@ public sealed class MoexPageReader
         finally
         {
             if (parserStarted && parseSucceeded)
-                RecordPageMetrics(operationTags, state);
+            {
+                bool expired = pageBudget is TimeSpan budget
+                    && (state.LastPageElapsed >= budget || cancellationToken.IsCancellationRequested);
+                RecordPageMetrics(operationTags, state, !expired);
+                if (expired)
+                {
+                    pageActivity?.SetStatus(ActivityStatusCode.Error);
+                    MoexMetrics.RecordOperationTimeout(in operationTags, state.LastPageElapsed.TotalSeconds);
+                }
+            }
             else if (parserStarted)
                 state.RecordSkippedDiagnostics();
         }
@@ -279,7 +327,7 @@ public sealed class MoexPageReader
         ReadOnlySpan<byte> body, string rootKey, ImmutableArray<string> inputColumns,
         bool readCursor, string secId, ProtobufBatchWriter<TRow> writer,
         ProtobufBatchWriter<CandleRow>? candleWriter, DateTime? lastSourceTime, uint ingestPriority,
-        MoexReadState state)
+        MoexReadState state, CancellationToken cancellationToken)
         where TRow : struct
     {
         Utf8JsonReader reader = new(body);
@@ -318,7 +366,7 @@ public sealed class MoexPageReader
                         foundData = true;
                         sourceRows = ReadDataRows(
                             ref reader, rootKey, inputColumns, secId, writer, candleWriter, lastSourceTime,
-                            ingestPriority, state);
+                            ingestPriority, state, cancellationToken);
                     }
                     else
                     {
@@ -345,7 +393,7 @@ public sealed class MoexPageReader
         ref Utf8JsonReader reader, string rootKey, ImmutableArray<string> inputColumns,
         string secId, ProtobufBatchWriter<TRow> writer,
         ProtobufBatchWriter<CandleRow>? candleWriter, DateTime? lastSourceTime, uint ingestPriority,
-        MoexReadState state)
+        MoexReadState state, CancellationToken cancellationToken)
         where TRow : struct
     {
         ImmutableArray<string> columns = inputColumns;
@@ -354,6 +402,7 @@ public sealed class MoexPageReader
         int rowIndex = 0;
         for (; reader.Read() && reader.TokenType != JsonTokenType.EndArray; rowIndex++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             state.RecordPhysicalRow(receivedMetric: true);
             if (reader.TokenType != JsonTokenType.StartArray)
             {
@@ -430,7 +479,10 @@ public sealed class MoexPageReader
                 case ProtobufBatchWriter<CandleRow> candlesWriter:
                     ok = CandleHistoryParser.TryReadRow(ref reader, columns.Length, secId,
                         out CandleRow candleRow, out sourceTime, out columnIndex, out error);
-                    appended = ok && IsNew(sourceTime, lastSourceTime);
+                    appended = ok && (state.IsRealtimeCandles
+                        ? sourceTime is DateTime begin && begin <= state.SourceTimeUpperBound
+                            && (lastSourceTime is null || begin >= lastSourceTime.Value)
+                        : IsNew(sourceTime, lastSourceTime));
                     if (appended)
                         AppendCandle(candlesWriter, ref candleRow, ingestPriority);
                     break;
@@ -478,7 +530,7 @@ public sealed class MoexPageReader
         ParseHelpersUtf8.AppendRow(candleWriter, in candle);
     }
 
-    private void RecordPageMetrics(MoexOperationTags operationTags, MoexReadState state)
+    private void RecordPageMetrics(MoexOperationTags operationTags, MoexReadState state, bool succeeded = true)
     {
         MoexMetrics.PagesReceived.Add(
             1,
@@ -487,7 +539,8 @@ public sealed class MoexPageReader
             new KeyValuePair<string, object?>(MoexTelemetryAttributes.Market, operationTags.Market));
         state.RecordReceivedMetrics();
         state.RecordSkippedDiagnostics();
-        MoexMetrics.RecordOperationSuccess(in operationTags, state.LastPageElapsed.TotalSeconds);
+        if (succeeded)
+            MoexMetrics.RecordOperationSuccess(in operationTags, state.LastPageElapsed.TotalSeconds);
     }
 
     private static string FormatDate(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);

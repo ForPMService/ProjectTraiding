@@ -25,13 +25,22 @@ internal sealed class MoexReadState
         ILogger logger,
         MoexOperationTags operationTags,
         string secId,
-        DateTime? confirmedSourceTime = null)
+        DateTime? confirmedSourceTime = null,
+        int? candleInterval = null, DateTime? sourceTimeUpperBound = null)
     {
         _logger = logger;
         _operationTags = operationTags;
         _secId = secId;
         _confirmedSourceTime = confirmedSourceTime;
+        CandleInterval = candleInterval;
+        SourceTimeUpperBound = sourceTimeUpperBound;
+        IsRealtimeCandles = operationTags.Flow == MoexFlows.Realtime
+            && operationTags.DataKind == MoexDataKinds.Candles;
     }
+
+    public int? CandleInterval { get; }
+    public DateTime? SourceTimeUpperBound { get; }
+    public bool IsRealtimeCandles { get; }
 
     public long RowsRead { get; private set; }
     public long RowsSkipped { get; private set; }
@@ -210,6 +219,8 @@ internal sealed class MoexReadState
             { MoexTelemetryAttributes.Market, _operationTags.Market },
             { MoexTelemetryAttributes.Flow, _operationTags.Flow },
         };
+        if (CandleInterval is int interval)
+            rowsTags.Add(MoexTelemetryAttributes.CandleInterval, interval);
         MoexMetrics.RowsReceived.Add(PageRowsReceivedMetric, rowsTags);
     }
 }

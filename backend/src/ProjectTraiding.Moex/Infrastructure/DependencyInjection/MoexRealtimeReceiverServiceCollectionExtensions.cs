@@ -70,8 +70,7 @@ namespace ProjectTraiding.Moex.Infrastructure.DependencyInjection
                     opt.RealtimeInstrumentFetchTimeout,
                     TimeSpan.FromSeconds(
                         opt.CandlesPollSeconds * (double)opt.RealtimeStalePollIntervals),
-                    candlesBatchSize,
-                    opt.MaxPagesPerLoad);
+                    candlesBatchSize);
             });
 
             return services;

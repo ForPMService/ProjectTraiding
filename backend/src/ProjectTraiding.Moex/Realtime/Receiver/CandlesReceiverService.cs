@@ -4,10 +4,11 @@ using Microsoft.Extensions.Logging;
 using ProjectTraiding.Moex.Clients;
 using ProjectTraiding.Moex.Infrastructure.Telemetry;
 using ProjectTraiding.Moex.Infrastructure;
-using ProjectTraiding.Moex.Infrastructure.Buffers;
+using ProjectTraiding.Moex.HttpNew.Requests;
+using ProjectTraiding.Moex.DataFormats;
+using ProjectTraiding.Moex.Clients.Errors;
 using ProjectTraiding.Moex.Options;
 using ProjectTraiding.Moex.Parsing.Errors;
-using ProjectTraiding.Moex.Realtime.Series;
 using ProjectTraiding.Moex.Series;
 using ProjectTraiding.Moex.StorageBase.ClickHouse;
 using ProjectTraiding.Moex.StorageBase.Postgres;
@@ -34,7 +35,6 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
         protected override TimeSpan StalePollThreshold => _stalePollThreshold;
 
         private static readonly int[] CandleIntervals = [1, 10, 60, 24];
-        private const int CandlesPageLimit = 500;
 
         // Формат строки приёма задан CandleRow и проверенной схемой moex_candles_*.
         private readonly IServiceScopeFactory _scopeFactory;
@@ -42,7 +42,6 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
         private readonly TimeSpan _instrumentFetchTimeout;
         private readonly TimeSpan _stalePollThreshold;
         private readonly int _batchSize;
-        private readonly int _maxPagesPerLoad;
         private bool _initialized;
 
         public CandlesReceiverService(
@@ -51,8 +50,7 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
             TimeSpan pollInterval,
             TimeSpan instrumentFetchTimeout,
             TimeSpan stalePollThreshold,
-            int batchSize,
-            int maxPagesPerLoad)
+            int batchSize)
             : base(pollInterval)
         {
             _scopeFactory = scopeFactory;
@@ -62,9 +60,7 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
             _batchSize = batchSize > 0
                 ? batchSize
                 : throw new ArgumentOutOfRangeException(nameof(batchSize));
-            _maxPagesPerLoad = maxPagesPerLoad > 0
-                ? maxPagesPerLoad
-                : throw new ArgumentOutOfRangeException(nameof(maxPagesPerLoad));
+
         }
 
         protected override void LogStarted(TimeSpan pollInterval)
@@ -115,8 +111,8 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                         scope.ServiceProvider, instruments, ct);
                 }
 
-                MoexRealtimeRestClient client =
-                    scope.ServiceProvider.GetRequiredService<MoexRealtimeRestClient>();
+                MoexPageReader pageReader =
+                    scope.ServiceProvider.GetRequiredService<MoexPageReader>();
                 ClickHouseInsertExecutor executor =
                     scope.ServiceProvider.GetRequiredService<ClickHouseInsertExecutor>();
                 foreach (KeyValuePair<string, CandleInstrumentState> pair in States)
@@ -124,7 +120,7 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                     try
                     {
                         await PollInstrumentAsync(
-                            pair.Key, pair.Value, client, executor,
+                            pair.Key, pair.Value, pageReader, executor,
                             ct);
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -173,7 +169,7 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
         private async Task PollInstrumentAsync(
             string secid,
             CandleInstrumentState state,
-            MoexRealtimeRestClient client,
+            MoexPageReader pageReader,
             ClickHouseInsertExecutor executor,
             CancellationToken commitCt)
         {
@@ -182,7 +178,7 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                 try
                 {
                     await PollIntervalAsync(
-                        secid, state, client, executor, interval,
+                        secid, state, pageReader, executor, interval,
                         commitCt);
                 }
                 catch (OperationCanceledException) when (commitCt.IsCancellationRequested)
@@ -201,7 +197,7 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
         private async Task PollIntervalAsync(
             string secid,
             CandleInstrumentState state,
-            MoexRealtimeRestClient client,
+            MoexPageReader pageReader,
             ClickHouseInsertExecutor executor,
             int interval,
             CancellationToken commitCt)
@@ -212,7 +208,7 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
             DateTime? lastBeginForWindow = hasLastBegin ? lastBegin : null;
             DateTime from = RequestWindowStart(interval, now, lastBeginForWindow);
             Dictionary<string, string> queryParams =
-                MoexRealtimeRestClient.CreateCandlesQueryParams(from, now, interval);
+                MoexRequestBuilder.CreateRealtimeCandlesQuery(from, now, interval);
             MoexOperationTags operationTags = new MoexOperationTags(
                 MoexLogSources.RealtimeRest,
                 MoexOperations.RealtimeCandlesPoll,
@@ -230,267 +226,76 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                 CandleRow.InsertColumns,
                 insertContext);
 
-            TimeSpan fetchBudgetRemaining = _instrumentFetchTimeout;
-            TimeSpan fetchElapsed = TimeSpan.Zero;
-            Exception? fetchFailure = null;
-            bool fetchTimedOut = false;
-            bool fetchOutcomeRecorded = false;
-            int sourceRowsCount = 0;
-            int rowFailuresCount = 0;
+            MoexReadState readState = new(_logger, operationTags, secid, lastBeginForWindow, interval, now);
             long rowsInserted = 0;
-            DateTime? maxAcceptedBegin = null;
             DateTime? pendingMaxBegin = null;
-            int start = 0;
-            int pageNumber = 0;
 
-            using (Activity? pollActivity =
-                   MoexTelemetry.ActivitySource.StartActivity("moex.realtime.instrument.poll"))
+            async ValueTask FlushBatch(CancellationToken token)
             {
-                pollActivity?.SetTag(MoexTelemetryAttributes.DataKind, operationTags.DataKind);
-                pollActivity?.SetTag(MoexTelemetryAttributes.Market, operationTags.Market);
-                pollActivity?.SetTag(MoexTelemetryAttributes.Secid, secid);
-                pollActivity?.SetTag(MoexTelemetryAttributes.CandleInterval, interval);
-
-                try
-                {
-                    using (CancellationTokenSource fetchCts =
-                           CancellationTokenSource.CreateLinkedTokenSource(commitCt))
-                    {
-                        while (true)
-                        {
-                            commitCt.ThrowIfCancellationRequested();
-                            if (fetchBudgetRemaining <= TimeSpan.Zero || fetchCts.IsCancellationRequested)
-                            {
-                                fetchTimedOut = true;
-                                break;
-                            }
-
-                            fetchCts.CancelAfter(fetchBudgetRemaining);
-                            Stopwatch fetchTimer = Stopwatch.StartNew();
-                            bool pageParsed = false;
-                            int pageSourceRowsCount = 0;
-                            int pageRowFailuresCount = 0;
-                            DateTime? pageMaxAcceptedBegin = null;
-                            using (Activity? fetchActivity =
-                                   MoexTelemetry.ActivitySource.StartActivity("moex.realtime.fetch"))
-                            {
-                                fetchActivity?.SetTag(MoexTelemetryAttributes.Source, operationTags.Source);
-                                fetchActivity?.SetTag(MoexTelemetryAttributes.DataKind, operationTags.DataKind);
-                                fetchActivity?.SetTag(MoexTelemetryAttributes.Market, operationTags.Market);
-                                fetchActivity?.SetTag(MoexTelemetryAttributes.Secid, secid);
-                                fetchActivity?.SetTag(MoexTelemetryAttributes.CandleInterval, interval);
-                                try
-                                {
-                                    if (start > 0)
-                                        queryParams["start"] = start.ToString(CultureInfo.InvariantCulture);
-
-                                    using (RentedBuffer body = await client.GetCandlesPageAsync(
-                                               state.Market,
-                                               secid,
-                                               queryParams,
-                                               fetchCts.Token))
-                                    {
-                                        MoexRealtimeParser.ParseCandles(
-                                            body.Span,
-                                            secid,
-                                            writer,
-                                            now,
-                                            lastBeginForWindow,
-                                            interval,
-                                            start,
-                                            _logger,
-                                            out pageSourceRowsCount,
-                                            out _,
-                                            out pageRowFailuresCount,
-                                            out pageMaxAcceptedBegin);
-                                    }
-                                    pageParsed = true;
-                                    fetchActivity?.SetStatus(ActivityStatusCode.Ok);
-                                }
-                                catch (OperationCanceledException) when (commitCt.IsCancellationRequested)
-                                {
-                                    fetchActivity?.SetStatus(ActivityStatusCode.Ok);
-                                    throw;
-                                }
-                                catch (OperationCanceledException) when (fetchCts.IsCancellationRequested)
-                                {
-                                    fetchTimedOut = true;
-                                    fetchActivity?.SetStatus(ActivityStatusCode.Error);
-                                }
-                                catch (Exception ex)
-                                {
-                                    fetchFailure = ex;
-                                    if (ex is MoexSchemaMismatchException)
-                                    {
-                                        MoexLogMessages.ParseFailed(
-                                            _logger, ex, BuildCandlesEndpoint(state.Market, secid),
-                                            MoexErrorTypes.SchemaMismatch, ex.Message);
-                                    }
-                                    fetchActivity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-                                }
-                                finally
-                                {
-                                    fetchTimer.Stop();
-                                    fetchElapsed += fetchTimer.Elapsed;
-                                    fetchBudgetRemaining -= fetchTimer.Elapsed;
-                                    if (!fetchCts.IsCancellationRequested)
-                                        fetchCts.CancelAfter(Timeout.InfiniteTimeSpan);
-                                }
-                            }
-
-                            if (!pageParsed)
-                                break;
-
-                            sourceRowsCount += pageSourceRowsCount;
-                            rowFailuresCount += pageRowFailuresCount;
-                            if (pageMaxAcceptedBegin is DateTime pageMaximum)
-                            {
-                                if (maxAcceptedBegin is null || pageMaximum > maxAcceptedBegin.Value)
-                                    maxAcceptedBegin = pageMaximum;
-                                if (pendingMaxBegin is null || pageMaximum > pendingMaxBegin.Value)
-                                    pendingMaxBegin = pageMaximum;
-                            }
-
-                            if (writer.RowCount >= _batchSize)
-                            {
-                                int expectedRows = writer.RowCount;
-                                long insertedRows = await writer.FlushAsync(commitCt);
-                                if (insertedRows != expectedRows)
-                                {
-                                    throw new InvalidOperationException(
-                                        $"ClickHouse подтвердил запись {insertedRows} из {expectedRows} свечей " +
-                                        $"интервала {interval} для {secid}.");
-                                }
-                                state.RowsTotal += insertedRows;
-                                rowsInserted += insertedRows;
-                                UpdateConfirmedTime(state, interval, pendingMaxBegin);
-                                pendingMaxBegin = null;
-                            }
-
-                            pageNumber++;
-                            commitCt.ThrowIfCancellationRequested();
-                            bool fetchBudgetExpired = fetchBudgetRemaining <= TimeSpan.Zero ||
-                                                       fetchCts.IsCancellationRequested;
-                            if (pageSourceRowsCount != CandlesPageLimit)
-                            {
-                                if (fetchBudgetExpired)
-                                    fetchTimedOut = true;
-                                break;
-                            }
-                            if (fetchBudgetExpired)
-                            {
-                                fetchTimedOut = true;
-                                break;
-                            }
-                            if (pageNumber >= _maxPagesPerLoad)
-                            {
-                                fetchFailure = new InvalidOperationException(
-                                    $"Догрузка свечей достигла защитного предела " +
-                                    $"Moex:MaxPagesPerLoad={_maxPagesPerLoad} на полной странице.");
-                                break;
-                            }
-                            start = checked(start + CandlesPageLimit);
-                        }
-                    }
-
-                    if (fetchTimedOut)
-                    {
-                        MoexRealtimeReceiverLogMessages.CandlesInstrumentFetchTimedOut(
-                            _logger, secid, state.Market, interval, _instrumentFetchTimeout);
-                        MoexMetrics.RecordOperationTimeout(
-                            in operationTags, fetchElapsed.TotalSeconds);
-                        fetchOutcomeRecorded = true;
-                    }
-                    else if (fetchFailure is not null)
-                    {
-                        MoexMetrics.RecordOperationError(
-                            in operationTags, fetchFailure, fetchElapsed.TotalSeconds);
-                        fetchOutcomeRecorded = true;
-                    }
-                    else
-                    {
-                        TagList rowsTags = new TagList
-                        {
-                            { MoexTelemetryAttributes.Source, operationTags.Source },
-                            { MoexTelemetryAttributes.DataKind, operationTags.DataKind },
-                            { MoexTelemetryAttributes.Market, operationTags.Market },
-                            { MoexTelemetryAttributes.Flow, operationTags.Flow },
-                            { MoexTelemetryAttributes.CandleInterval, interval },
-                        };
-                        MoexMetrics.RowsReceived.Add(sourceRowsCount, rowsTags);
-                        MoexMetrics.RecordOperationSuccess(
-                            in operationTags, fetchElapsed.TotalSeconds);
-                        fetchOutcomeRecorded = true;
-                    }
-
-                    if (fetchFailure is null && !fetchTimedOut && writer.RowCount > 0)
-                    {
-                        int expectedRows = writer.RowCount;
-                        long insertedRows = await writer.FlushAsync(commitCt);
-                        if (insertedRows != expectedRows)
-                        {
-                            throw new InvalidOperationException(
-                                $"ClickHouse подтвердил запись {insertedRows} из {expectedRows} свечей " +
-                                $"интервала {interval} для {secid}.");
-                        }
-                        state.RowsTotal += insertedRows;
-                        rowsInserted += insertedRows;
-                        UpdateConfirmedTime(state, interval, pendingMaxBegin);
-                    }
-
-                    if (fetchTimedOut)
-                    {
-                        MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Error, interval);
-                        pollActivity?.SetStatus(ActivityStatusCode.Error);
-                        return;
-                    }
-                    if (fetchFailure is not null)
-                    {
-                        pollActivity?.SetStatus(ActivityStatusCode.Error, fetchFailure.Message);
-                        System.Runtime.ExceptionServices.ExceptionDispatchInfo
-                            .Capture(fetchFailure)
-                            .Throw();
-                    }
-                    if (rowFailuresCount > 0)
-                        throw new InvalidOperationException("Окно свечей обработано частично.");
-
-                    if (rowsInserted > 0 && maxAcceptedBegin is DateTime confirmedBegin)
-                        state.LastBeginByInterval[interval] = confirmedBegin;
-
-                    DateTimeOffset pollSucceededAt = DateTimeOffset.UtcNow;
-                    MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Success, interval);
-                    state.LastSuccessfulPollByInterval[interval] = pollSucceededAt;
-                    state.LastSuccessfulPollTime = pollSucceededAt;
-                    pollActivity?.SetStatus(ActivityStatusCode.Ok);
-                }
-                catch (OperationCanceledException) when (commitCt.IsCancellationRequested)
-                {
-                    pollActivity?.SetStatus(ActivityStatusCode.Ok);
-                    if (!fetchOutcomeRecorded)
-                    {
-                        MoexMetrics.RecordOperationCancelled(
-                            in operationTags, fetchElapsed.TotalSeconds);
-                    }
-                    MoexMetrics.RecordRealtimePoll(
-                        in operationTags, MoexOutcomes.Cancelled, interval);
-                    throw;
-                }
-                catch (Exception)
-                {
-                    pollActivity?.SetStatus(ActivityStatusCode.Error);
-                    MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Error, interval);
-                    throw;
-                }
+                int expectedRows = writer.RowCount;
+                long insertedRows = await writer.FlushAsync(token);
+                if (insertedRows != expectedRows)
+                    throw new InvalidOperationException("Пачка свечей не записана полностью.");
+                state.RowsTotal += insertedRows;
+                rowsInserted += insertedRows;
+                UpdateConfirmedTime(state, interval, pendingMaxBegin);
+                pendingMaxBegin = null;
             }
 
+            async ValueTask AfterPage(CancellationToken token)
+            {
+                pendingMaxBegin = readState.MaxAcceptedSourceTime;
+                if (writer.RowCount >= _batchSize)
+                    await FlushBatch(token);
+            }
+
+            using Activity? pollActivity =
+                MoexTelemetry.ActivitySource.StartActivity("moex.realtime.instrument.poll");
+            pollActivity?.SetTag(MoexTelemetryAttributes.DataKind, operationTags.DataKind);
+            pollActivity?.SetTag(MoexTelemetryAttributes.Market, operationTags.Market);
+            pollActivity?.SetTag(MoexTelemetryAttributes.Secid, secid);
+            pollActivity?.SetTag(MoexTelemetryAttributes.CandleInterval, interval);
+            try
+            {
+                string method = MoexRequestBuilder.CreateMarketMethod(state.Market, secid, "candles");
+                await pageReader.ReadPagesAsync(
+                    method, queryParams, "candles", MoexColumnSets.Candles, PaginationKind.FixedPage,
+                    dayRange: null, secid, operationTags, writer, candleWriter: null,
+                    lastBeginForWindow, ingestPriority: 0, readState,
+                    beforeRequest: null, afterPage: AfterPage, commitCt, _instrumentFetchTimeout);
+                if (writer.RowCount > 0)
+                    await FlushBatch(commitCt);
+                if (readState.RowsSkipped > 0)
+                    throw new InvalidOperationException("Окно свечей обработано частично.");
+                if (rowsInserted > 0 && readState.MaxAcceptedSourceTime is DateTime confirmedBegin)
+                    state.LastBeginByInterval[interval] = confirmedBegin;
+                DateTimeOffset pollSucceededAt = DateTimeOffset.UtcNow;
+                state.LastSuccessfulPollByInterval[interval] = pollSucceededAt;
+                state.LastSuccessfulPollTime = pollSucceededAt;
+                MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Success, interval);
+                pollActivity?.SetStatus(ActivityStatusCode.Ok);
+            }
+            catch (OperationCanceledException) when (commitCt.IsCancellationRequested)
+            {
+                pollActivity?.SetStatus(ActivityStatusCode.Ok);
+                MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Cancelled, interval);
+                throw;
+            }
+            catch (MoexTimeoutException exception) when (exception.TimeoutSource == "instrument_fetch")
+            {
+                MoexRealtimeReceiverLogMessages.CandlesInstrumentFetchTimedOut(
+                    _logger, secid, state.Market, interval, _instrumentFetchTimeout);
+                pollActivity?.SetStatus(ActivityStatusCode.Error);
+                MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Error, interval);
+            }
+            catch (Exception exception)
+            {
+                pollActivity?.SetStatus(ActivityStatusCode.Error, exception.Message);
+                MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Error, interval);
+                throw;
+            }
         }
 
-        private static string BuildCandlesEndpoint(string market, string secid)
-        {
-            if (market == MoexMarkets.Stock)
-                return $"/engines/stock/markets/shares/boards/TQBR/securities/{secid}/candles.json";
-            return $"/engines/futures/markets/forts/boards/RFUD/securities/{secid}/candles.json";
-        }
         private static void UpdateConfirmedTime(
             CandleInstrumentState state,
             int interval,
