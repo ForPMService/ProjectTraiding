@@ -27,11 +27,9 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
 
         protected override TimeSpan StalePollThreshold => _stalePollThreshold;
 
-        private readonly IServiceScopeFactory _scopeFactory;
         private readonly ILogger<TradesReceiverService> _logger;
         private readonly TimeSpan _instrumentFetchTimeout;
         private readonly TimeSpan _stalePollThreshold;
-        private bool _initialized;
 
         public TradesReceiverService(
             IServiceScopeFactory scopeFactory,
@@ -39,9 +37,8 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
             TimeSpan pollInterval,
             TimeSpan instrumentFetchTimeout,
             TimeSpan stalePollThreshold)
-            : base(pollInterval)
+            : base(scopeFactory, pollInterval)
         {
-            _scopeFactory = scopeFactory;
             _logger = logger;
             _instrumentFetchTimeout = instrumentFetchTimeout;
             _stalePollThreshold = stalePollThreshold;
@@ -56,78 +53,11 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
         protected override void LogStopped()
             => MoexRealtimeReceiverLogMessages.TradesStopped(_logger);
 
-        protected override async Task RunTurnAsync(CancellationToken ct)
-        {
-            try
-            {
-                await using AsyncServiceScope scope = _scopeFactory.CreateAsyncScope();
+        protected override void LogSubscriptionsEmpty()
+            => MoexRealtimeReceiverLogMessages.TradesSubscriptionsEmpty(_logger);
 
-                MoexReceiverInstrumentReader instrumentReader =
-                    scope.ServiceProvider.GetRequiredService<MoexReceiverInstrumentReader>();
-                StreamCursorWriter cursorWriter =
-                    scope.ServiceProvider.GetRequiredService<StreamCursorWriter>();
-
-                MoexPageReader pageReader =
-                    scope.ServiceProvider.GetRequiredService<MoexPageReader>();
-
-                IReadOnlyList<ReceiverInstrument> instruments =
-                    await instrumentReader.GetEnabledForDataKindAsync(DataKind, ct);
-                if (!_initialized)
-                {
-                    if (instruments.Count == 0)
-                        MoexRealtimeReceiverLogMessages.TradesSubscriptionsEmpty(_logger);
-
-                    await PrepareInitialInstrumentsAsync(
-                        scope.ServiceProvider, instruments, ct);
-                    _initialized = true;
-                }
-                else
-                {
-                    await ReconcileStatesAsync(
-                        scope.ServiceProvider, instruments, ct);
-                }
-
-                ClickHouseInsertExecutor executor =
-                    scope.ServiceProvider.GetRequiredService<ClickHouseInsertExecutor>();
-                foreach (KeyValuePair<string, TradesInstrumentState> pair in States)
-                {
-                    try
-                    {
-                        await PollAsync(
-                            pair.Key,
-                            pair.Value,
-                            pageReader,
-                            executor,
-                            cursorWriter,
-                            ct);
-                    }
-                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                    {
-                        throw;
-                    }
-                    catch (Exception ex)
-                    {
-                        MoexRealtimeReceiverLogMessages.TradesInstrumentPollFailed(
-                            _logger, ex, pair.Key, pair.Value.Market);
-                    }
-                }
-            }
-            finally
-            {
-                // Агрегат публикуется после любого исхода оборота. Иначе при отказе
-                // чтения подписок или согласования состояний числа активных и отставших
-                // инструментов застынут на прежних значениях, а разрезы снятых подписок
-                // не удалятся — до следующего полностью успешного оборота.
-                try
-                {
-                    PublishTelemetrySnapshots();
-                }
-                catch
-                {
-                    // Сбой публикации телеметрии не меняет исход оборота.
-                }
-            }
-        }
+        protected override void LogInstrumentPollFailed(Exception exception, string secid, string market)
+            => MoexRealtimeReceiverLogMessages.TradesInstrumentPollFailed(_logger, exception, secid, market);
 
         protected override async Task OpenStateAsync(
             IServiceProvider services,
@@ -185,7 +115,7 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                 _logger, instrument.Secid, instrument.Market);
         }
 
-        private Task PollAsync(
+        protected override Task PollInstrumentAsync(
             string secid, TradesInstrumentState state, MoexPageReader pageReader,
             ClickHouseInsertExecutor executor, StreamCursorWriter cursorWriter,
             CancellationToken commitCt)
@@ -234,10 +164,7 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                     readState, beforeRequest: null, afterPage: null, commitCt, _instrumentFetchTimeout);
                 if (writer.RowCount > 0)
                 {
-                    int expectedRows = writer.RowCount;
                     long insertedRows = await writer.FlushAsync(commitCt);
-                    if (insertedRows != expectedRows)
-                        throw new InvalidOperationException("Пачка сделок не записана полностью.");
                     state.RowsTotal += insertedRows;
                     DateTime lastTime = readState.TradeSourceTime!.Value;
                     state.LastConfirmedMarketTime = MoexTime.ToDateTimeOffset(lastTime);

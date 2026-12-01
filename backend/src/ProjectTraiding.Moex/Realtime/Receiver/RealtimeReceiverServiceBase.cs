@@ -1,6 +1,8 @@
 using Microsoft.Extensions.Hosting;
 using ProjectTraiding.Moex.Infrastructure.Telemetry;
 using ProjectTraiding.Moex.StorageBase.Postgres;
+using ProjectTraiding.Moex.StorageBase.ClickHouse;
+using ProjectTraiding.Moex.Series;
 using System.Diagnostics;
 
 namespace ProjectTraiding.Moex.Realtime.Receiver
@@ -24,11 +26,12 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
         private const string FuturesBoardId = "RFUD";
 
         private readonly TimeSpan _pollInterval;
+        private readonly IServiceScopeFactory _scopeFactory;
+        private bool _initialized;
 
         // Рабочие наборы одного оборота согласования подписок и публикации снимков.
         // Принадлежат одному обороту одной службы: опрос инструментов внутри оборота
-        // последователен. При появлении параллельного опроса (пункт 8 плана) эти поля
-        // обязаны быть пересмотрены раньше, чем параллелизм включится.
+        // последователен.
         private readonly HashSet<string> _desired = new(StringComparer.Ordinal);
         private readonly List<string> _stopping = new();
         private readonly List<KeyValuePair<RealtimeTelemetryKey, RealtimeTelemetrySnapshot>> _snapshots =
@@ -41,8 +44,9 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
         protected readonly Dictionary<string, TState> States =
             new Dictionary<string, TState>();
 
-        protected RealtimeReceiverServiceBase(TimeSpan pollInterval)
+        protected RealtimeReceiverServiceBase(IServiceScopeFactory scopeFactory, TimeSpan pollInterval)
         {
+            _scopeFactory = scopeFactory;
             _pollInterval = pollInterval;
         }
 
@@ -98,7 +102,58 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
         }
 
         /// <summary>Один оборот приёма. Вся предметная механика — здесь.</summary>
-        protected abstract Task RunTurnAsync(CancellationToken ct);
+        private async Task RunTurnAsync(CancellationToken ct)
+        {
+            try
+            {
+                await using AsyncServiceScope scope = _scopeFactory.CreateAsyncScope();
+                MoexReceiverInstrumentReader instrumentReader =
+                    scope.ServiceProvider.GetRequiredService<MoexReceiverInstrumentReader>();
+                MoexPageReader pageReader = scope.ServiceProvider.GetRequiredService<MoexPageReader>();
+                ClickHouseInsertExecutor executor = scope.ServiceProvider.GetRequiredService<ClickHouseInsertExecutor>();
+                StreamCursorWriter cursorWriter = scope.ServiceProvider.GetRequiredService<StreamCursorWriter>();
+                IReadOnlyList<ReceiverInstrument> instruments =
+                    await instrumentReader.GetEnabledForDataKindAsync(DataKind, ct);
+                if (!_initialized && instruments.Count == 0)
+                    LogSubscriptionsEmpty();
+                await ReconcileStatesAsync(scope.ServiceProvider, instruments, ct);
+                _initialized = true;
+                foreach (KeyValuePair<string, TState> pair in States)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    try
+                    {
+                        await PollInstrumentAsync(pair.Key, pair.Value, pageReader, executor, cursorWriter, ct);
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception exception)
+                    {
+                        LogInstrumentPollFailed(exception, pair.Key, pair.Value.Market);
+                    }
+                }
+            }
+            finally
+            {
+                try
+                {
+                    PublishTelemetrySnapshots();
+                }
+                catch
+                {
+                    // Телеметрия не меняет исход оборота, в том числе при отказе чтения подписок.
+                }
+            }
+        }
+
+        protected abstract Task PollInstrumentAsync(
+            string secid, TState state, MoexPageReader pageReader,
+            ClickHouseInsertExecutor executor, StreamCursorWriter cursorWriter, CancellationToken ct);
+
+        protected abstract void LogSubscriptionsEmpty();
+        protected abstract void LogInstrumentPollFailed(Exception exception, string secid, string market);
 
         /// <summary>
         /// Пауза после оборота. По умолчанию сохраняет прежний интервал после завершения;
@@ -135,10 +190,6 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
         protected abstract void LogInstrumentPreparationFailed(Exception exception, string secid);
 
         protected abstract void LogInstrumentStopped(string secid, long rowsTotal);
-
-        protected Task PrepareInitialInstrumentsAsync(
-            IServiceProvider services, IReadOnlyList<ReceiverInstrument> instruments, CancellationToken ct)
-            => AddNewInstrumentsAsync(services, instruments, ct);
 
         protected async Task ReconcileStatesAsync(
             IServiceProvider services, IReadOnlyList<ReceiverInstrument> instruments, CancellationToken ct)
