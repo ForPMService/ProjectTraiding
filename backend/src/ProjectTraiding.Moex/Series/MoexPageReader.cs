@@ -57,6 +57,7 @@ public sealed class MoexPageReader
             ProtobufBatchWriter<MegaAlertsFuturesRow> => MoexColumnSets.MegaAlertsFutures,
             ProtobufBatchWriter<FutoiRow> => MoexColumnSets.Futoi,
             ProtobufBatchWriter<CandleRow> => MoexColumnSets.Candles,
+            ProtobufBatchWriter<RealtimeOrderbookRow> => MoexColumnSets.Orderbook,
             _ => throw new NotSupportedException($"Тип строки {typeof(TRow).Name} ещё не переведён."),
         };
 
@@ -403,7 +404,7 @@ public sealed class MoexPageReader
         for (; reader.Read() && reader.TokenType != JsonTokenType.EndArray; rowIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            state.RecordPhysicalRow(receivedMetric: true);
+            state.RecordPhysicalRow(receivedMetric: writer is not ProtobufBatchWriter<RealtimeOrderbookRow>);
             if (reader.TokenType != JsonTokenType.StartArray)
             {
                 state.RecordSkipped(rowIndex, null, "Строка data не является массивом.");
@@ -476,6 +477,17 @@ public sealed class MoexPageReader
                         out FutoiRow futoiRow, out sourceTime, out columnIndex, out error);
                     appended = ok && AppendIfNew(futoiWriter, in futoiRow, sourceTime, lastSourceTime);
                     break;
+                case ProtobufBatchWriter<RealtimeOrderbookRow> orderbookWriter:
+                    ok = OrderbookParser.TryReadRow(ref reader, columns.Length, secId,
+                        out RealtimeOrderbookRow orderbookRow, out sourceTime, out columnIndex, out error);
+                    if (ok)
+                    {
+                        if (state.MaxAcceptedSourceTime is DateTime snapshot && sourceTime != snapshot)
+                            throw new InvalidOperationException("Строки стакана относятся к разным снимкам.");
+                        ParseHelpersUtf8.AppendRow(orderbookWriter, in orderbookRow);
+                        appended = true;
+                    }
+                    break;
                 case ProtobufBatchWriter<CandleRow> candlesWriter:
                     ok = CandleHistoryParser.TryReadRow(ref reader, columns.Length, secId,
                         out CandleRow candleRow, out sourceTime, out columnIndex, out error);
@@ -501,7 +513,7 @@ public sealed class MoexPageReader
                 continue;
             }
 
-            state.RecordParsedValidRow();
+            state.RecordParsedValidRow(receivedMetric: writer is ProtobufBatchWriter<RealtimeOrderbookRow>);
             if (appended)
                 state.RecordAccepted(sourceTime);
         }

@@ -1,10 +1,11 @@
 using Microsoft.Extensions.Hosting;
 using ProjectTraiding.Moex.Clients;
 using ProjectTraiding.Moex.Infrastructure;
-using ProjectTraiding.Moex.Infrastructure.Buffers;
+using ProjectTraiding.Moex.HttpNew.Requests;
+using ProjectTraiding.Moex.DataFormats;
+using ProjectTraiding.Moex.Clients.Errors;
 using ProjectTraiding.Moex.Infrastructure.Telemetry;
 using ProjectTraiding.Moex.Parsing.Errors;
-using ProjectTraiding.Moex.Realtime.Series;
 using ProjectTraiding.Moex.Series;
 using ProjectTraiding.Moex.StorageBase.ClickHouse;
 using ProjectTraiding.Moex.StorageBase.Postgres;
@@ -79,8 +80,8 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                         scope.ServiceProvider, instruments, ct);
                 }
 
-                MoexRealtimeRestClient client =
-                    scope.ServiceProvider.GetRequiredService<MoexRealtimeRestClient>();
+                MoexPageReader pageReader =
+                    scope.ServiceProvider.GetRequiredService<MoexPageReader>();
                 ClickHouseInsertExecutor executor =
                     scope.ServiceProvider.GetRequiredService<ClickHouseInsertExecutor>();
                 foreach (KeyValuePair<string, ReceiverInstrumentState> pair in States)
@@ -90,7 +91,7 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                         await PollInstrumentAsync(
                             pair.Key,
                             pair.Value,
-                            client,
+                            pageReader,
                             executor,
                             ct);
                     }
@@ -140,7 +141,7 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
         private async Task PollInstrumentAsync(
             string secid,
             ReceiverInstrumentState state,
-            MoexRealtimeRestClient client,
+            MoexPageReader pageReader,
             ClickHouseInsertExecutor executor,
             CancellationToken commitCt)
         {
@@ -161,128 +162,54 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                 MoexSeriesRegistry.RealtimeOrderbookTable,
                 RealtimeOrderbookRow.InsertColumns,
                 insertContext);
-            int acceptedRowsCount;
-            int rowFailuresCount;
-            DateTime firstTime;
-            using (Activity? pollActivity =
-                   MoexTelemetry.ActivitySource.StartActivity("moex.realtime.instrument.poll"))
+            MoexReadState readState = new(_logger, operationTags, secid);
+            using Activity? pollActivity =
+                MoexTelemetry.ActivitySource.StartActivity("moex.realtime.instrument.poll");
+            pollActivity?.SetTag(MoexTelemetryAttributes.DataKind, operationTags.DataKind);
+            pollActivity?.SetTag(MoexTelemetryAttributes.Market, operationTags.Market);
+            pollActivity?.SetTag(MoexTelemetryAttributes.Secid, secid);
+            try
             {
-                pollActivity?.SetTag(MoexTelemetryAttributes.DataKind, operationTags.DataKind);
-                pollActivity?.SetTag(MoexTelemetryAttributes.Market, operationTags.Market);
-                pollActivity?.SetTag(MoexTelemetryAttributes.Secid, secid);
-
-                long fetchStart = Stopwatch.GetTimestamp();
-                using (CancellationTokenSource fetchCts =
-                       CancellationTokenSource.CreateLinkedTokenSource(commitCt))
+                string method = MoexRequestBuilder.CreateMarketMethod(state.Market, secid, "orderbook");
+                await pageReader.ReadPagesAsync(
+                    method, MoexRequestBuilder.OrderbookQueryParams, "orderbook", MoexColumnSets.Orderbook,
+                    PaginationKind.None, dayRange: null, secid, operationTags,
+                    writer, candleWriter: null, lastSourceTime: null, ingestPriority: 0,
+                    readState, beforeRequest: null, afterPage: null, commitCt, _instrumentFetchTimeout);
+                if (readState.RowsSkipped > 0)
+                    throw new InvalidOperationException("Снимок стакана обработан частично.");
+                if (writer.RowCount > 0)
                 {
-                    fetchCts.CancelAfter(_instrumentFetchTimeout);
-                    using Activity? fetchActivity =
-                        MoexTelemetry.ActivitySource.StartActivity("moex.realtime.fetch");
-                    fetchActivity?.SetTag(MoexTelemetryAttributes.Source, operationTags.Source);
-                    fetchActivity?.SetTag(MoexTelemetryAttributes.DataKind, operationTags.DataKind);
-                    fetchActivity?.SetTag(MoexTelemetryAttributes.Market, operationTags.Market);
-                    fetchActivity?.SetTag(MoexTelemetryAttributes.Secid, secid);
-                    try
-                    {
-                        using (RentedBuffer body = await client.GetOrderbookAsync(
-                                   state.Market, secid, fetchCts.Token))
-                        {
-                            MoexRealtimeParser.ParseOrderbook(
-                                body.Span, secid, writer, _logger,
-                                out _, out acceptedRowsCount,
-                                out rowFailuresCount, out firstTime);
-                        }
-                        TagList rowsTags = new TagList
-                        {
-                            { MoexTelemetryAttributes.Source, operationTags.Source },
-                            { MoexTelemetryAttributes.DataKind, operationTags.DataKind },
-                            { MoexTelemetryAttributes.Market, operationTags.Market },
-                            { MoexTelemetryAttributes.Flow, operationTags.Flow },
-                        };
-                        MoexMetrics.RowsReceived.Add(acceptedRowsCount, rowsTags);
-                        MoexMetrics.RecordOperationSuccess(
-                            in operationTags, Stopwatch.GetElapsedTime(fetchStart).TotalSeconds);
-                        fetchActivity?.SetStatus(ActivityStatusCode.Ok);
-                    }
-                    catch (OperationCanceledException) when (commitCt.IsCancellationRequested)
-                    {
-                        fetchActivity?.SetStatus(ActivityStatusCode.Ok);
-                        MoexMetrics.RecordOperationCancelled(
-                            in operationTags, Stopwatch.GetElapsedTime(fetchStart).TotalSeconds);
-                        throw;
-                    }
-                    catch (OperationCanceledException) when (fetchCts.IsCancellationRequested)
-                    {
-                        fetchActivity?.SetStatus(ActivityStatusCode.Error);
-                        pollActivity?.SetStatus(ActivityStatusCode.Error);
-                        MoexRealtimeReceiverLogMessages.OrderbookInstrumentFetchTimedOut(
-                            _logger, secid, state.Market, _instrumentFetchTimeout);
-                        MoexMetrics.RecordOperationTimeout(
-                            in operationTags, Stopwatch.GetElapsedTime(fetchStart).TotalSeconds);
-                        MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Error);
-                        return;
-                    }
-                    catch (Exception ex)
-                    {
-                        if (ex is MoexSchemaMismatchException)
-                        {
-                            MoexLogMessages.ParseFailed(
-                                _logger, ex,
-                                BuildOrderbookEndpoint(state.Market, secid),
-                                MoexErrorTypes.SchemaMismatch, ex.Message);
-                        }
-                        fetchActivity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-                        pollActivity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-                        MoexMetrics.RecordOperationError(
-                            in operationTags, ex, Stopwatch.GetElapsedTime(fetchStart).TotalSeconds);
-                        MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Error);
-                        throw;
-                    }
+                    int expectedRows = writer.RowCount;
+                    long insertedRows = await writer.FlushAsync(commitCt);
+                    if (insertedRows != expectedRows)
+                        throw new InvalidOperationException("Снимок стакана не записан полностью.");
+                    state.RowsTotal += insertedRows;
+                    state.LastConfirmedMarketTime = MoexTime.ToDateTimeOffset(readState.MaxAcceptedSourceTime!.Value);
                 }
-
-                try
-                {
-                    if (rowFailuresCount > 0)
-                        throw new InvalidOperationException("Снимок стакана обработан частично.");
-
-                    if (writer.RowCount > 0)
-                    {
-                        int expectedRows = writer.RowCount;
-                        long insertedRows = await writer.FlushAsync(commitCt);
-                        if (insertedRows != expectedRows)
-                        {
-                            throw new InvalidOperationException(
-                                $"ClickHouse подтвердил запись {insertedRows} из {expectedRows} строк стакана.");
-                        }
-                        state.RowsTotal += insertedRows;
-                        state.LastConfirmedMarketTime = MoexTime.ToDateTimeOffset(firstTime);
-                    }
-
-                    MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Success);
-                    state.LastSuccessfulPollTime = DateTimeOffset.UtcNow;
-                    pollActivity?.SetStatus(ActivityStatusCode.Ok);
-                }
-                catch (OperationCanceledException) when (commitCt.IsCancellationRequested)
-                {
-                    pollActivity?.SetStatus(ActivityStatusCode.Ok);
-                    MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Cancelled);
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    pollActivity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-                    MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Error);
-                    throw;
-                }
+                MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Success);
+                state.LastSuccessfulPollTime = DateTimeOffset.UtcNow;
+                pollActivity?.SetStatus(ActivityStatusCode.Ok);
             }
-
-        }
-
-        private static string BuildOrderbookEndpoint(string market, string secid)
-        {
-            if (market == MoexMarkets.Stock)
-                return $"/engines/stock/markets/shares/boards/TQBR/securities/{secid}/orderbook.json";
-            return $"/engines/futures/markets/forts/boards/RFUD/securities/{secid}/orderbook.json";
+            catch (OperationCanceledException) when (commitCt.IsCancellationRequested)
+            {
+                pollActivity?.SetStatus(ActivityStatusCode.Ok);
+                MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Cancelled);
+                throw;
+            }
+            catch (MoexTimeoutException exception) when (exception.TimeoutSource == "instrument_fetch")
+            {
+                MoexRealtimeReceiverLogMessages.OrderbookInstrumentFetchTimedOut(
+                    _logger, secid, state.Market, _instrumentFetchTimeout);
+                pollActivity?.SetStatus(ActivityStatusCode.Error);
+                MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Error);
+            }
+            catch (Exception exception)
+            {
+                pollActivity?.SetStatus(ActivityStatusCode.Error, exception.Message);
+                MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Error);
+                throw;
+            }
         }
 
         protected override void LogInstrumentPreparationFailed(Exception exception, string secid)
