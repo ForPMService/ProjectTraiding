@@ -1,10 +1,13 @@
 using Microsoft.Extensions.Hosting;
 using ProjectTraiding.Moex.Clients;
 using ProjectTraiding.Moex.Infrastructure;
-using ProjectTraiding.Moex.Infrastructure.Buffers;
+using ProjectTraiding.Moex.HttpNew.Requests;
+using ProjectTraiding.Moex.DataFormats;
+using ProjectTraiding.Moex.Clients.Errors;
+using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 using ProjectTraiding.Moex.Infrastructure.Telemetry;
 using ProjectTraiding.Moex.Parsing.Errors;
-using ProjectTraiding.Moex.Realtime.Series;
 using ProjectTraiding.Moex.Series;
 using ProjectTraiding.Moex.StorageBase.ClickHouse;
 using ProjectTraiding.Moex.StorageBase.Postgres;
@@ -64,8 +67,8 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                 StreamCursorWriter cursorWriter =
                     scope.ServiceProvider.GetRequiredService<StreamCursorWriter>();
 
-                MoexRealtimeRestClient client =
-                    scope.ServiceProvider.GetRequiredService<MoexRealtimeRestClient>();
+                MoexPageReader pageReader =
+                    scope.ServiceProvider.GetRequiredService<MoexPageReader>();
 
                 IReadOnlyList<ReceiverInstrument> instruments =
                     await instrumentReader.GetEnabledForDataKindAsync(DataKind, ct);
@@ -93,7 +96,7 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                         await PollAsync(
                             pair.Key,
                             pair.Value,
-                            client,
+                            pageReader,
                             executor,
                             cursorWriter,
                             ct);
@@ -134,8 +137,8 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
         {
             StreamCursorWriter cursorWriter =
                 services.GetRequiredService<StreamCursorWriter>();
-            MoexRealtimeRestClient client =
-                services.GetRequiredService<MoexRealtimeRestClient>();
+            MoexPageReader pageReader =
+                services.GetRequiredService<MoexPageReader>();
             StreamCursorState? cursor = await cursorWriter.TryGetAsync(
                 instrument.Secid,
                 instrument.Market,
@@ -152,7 +155,7 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
             if (initialAfterTradeNo is null)
             {
                 (long TradeNo, DateTime SourceTime)? tail =
-                    await TrySeedTailAsync(instrument, client, ct);
+                    await TrySeedTailAsync(instrument, pageReader, ct);
                 if (tail is not null)
                 {
                     await UpdateCursorAsync(
@@ -182,318 +185,95 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                 _logger, instrument.Secid, instrument.Market);
         }
 
-        private async Task PollAsync(
-            string secid,
-            TradesInstrumentState state,
-            MoexRealtimeRestClient client,
-            ClickHouseInsertExecutor executor,
-            StreamCursorWriter cursorWriter,
+        private Task PollAsync(
+            string secid, TradesInstrumentState state, MoexPageReader pageReader,
+            ClickHouseInsertExecutor executor, StreamCursorWriter cursorWriter,
             CancellationToken commitCt)
         {
-            if (state.Market == MoexMarkets.Stock)
+            return state.Market switch
             {
-                await PollStockAsync(secid, state, client, executor, cursorWriter, commitCt);
-                return;
-            }
-            if (state.Market == MoexMarkets.Futures)
-            {
-                await PollFuturesAsync(secid, state, client, executor, cursorWriter, commitCt);
-                return;
-            }
-            throw new InvalidOperationException(
-                $"Неизвестный рынок инструмента приёмника: '{state.Market}'.");
-        }
-
-        private async Task PollStockAsync(
-            string secid,
-            TradesInstrumentState state,
-            MoexRealtimeRestClient client,
-            ClickHouseInsertExecutor executor,
-            StreamCursorWriter cursorWriter,
-            CancellationToken commitCt)
-        {
-            MoexOperationTags operationTags = new(
-                MoexLogSources.RealtimeRest,
-                MoexOperations.RealtimeTradesPoll,
-                MoexDataKinds.Trades,
-                state.Market,
-                MoexFlows.Realtime);
-            StorageInsertContext insertContext = new(
-                operationTags.DataKind, operationTags.Market, MoexFlows.Realtime);
-            ProtobufBatchWriter<RealtimeStockTradeRow> writer = new(
-                executor,
-                MoexSeriesRegistry.RealtimeStockTradesTable,
-                RealtimeStockTradeRow.InsertColumns,
-                insertContext);
-            using Activity? pollActivity =
-                MoexTelemetry.ActivitySource.StartActivity("moex.realtime.instrument.poll");
-            pollActivity?.SetTag(MoexTelemetryAttributes.DataKind, operationTags.DataKind);
-            pollActivity?.SetTag(MoexTelemetryAttributes.Market, operationTags.Market);
-            pollActivity?.SetTag(MoexTelemetryAttributes.Secid, secid);
-
-            long fetchStart = Stopwatch.GetTimestamp();
-            int acceptedRowsCount = 0;
-            int rowFailuresCount = 0;
-            DateTime lastTime = default;
-            long? lastTradeNo = null;
-            using (CancellationTokenSource fetchCts =
-                   CancellationTokenSource.CreateLinkedTokenSource(commitCt))
-            {
-                fetchCts.CancelAfter(_instrumentFetchTimeout);
-                using Activity? fetchActivity =
-                    MoexTelemetry.ActivitySource.StartActivity("moex.realtime.fetch");
-                fetchActivity?.SetTag(MoexTelemetryAttributes.Source, operationTags.Source);
-                fetchActivity?.SetTag(MoexTelemetryAttributes.DataKind, operationTags.DataKind);
-                fetchActivity?.SetTag(MoexTelemetryAttributes.Market, operationTags.Market);
-                fetchActivity?.SetTag(MoexTelemetryAttributes.Secid, secid);
-                try
-                {
-                    using (RentedBuffer body = await client.GetStockTradesAsync(
-                               secid, state.AfterTradeNo, cancellationToken: fetchCts.Token))
-                    {
-                        MoexRealtimeParser.ParseStockTrades(
-                            body.Span, secid, writer, state.AfterTradeNo,
-                            appendRows: true, logger: _logger,
-                            out _, out acceptedRowsCount, out rowFailuresCount,
-                            out lastTime, out lastTradeNo, out _, out _, out _);
-                    }
-                    RecordTradeRowsReceived(operationTags, acceptedRowsCount);
-                    MoexMetrics.RecordOperationSuccess(
-                        in operationTags, Stopwatch.GetElapsedTime(fetchStart).TotalSeconds);
-                    fetchActivity?.SetStatus(ActivityStatusCode.Ok);
-                }
-                catch (OperationCanceledException) when (commitCt.IsCancellationRequested)
-                {
-                    fetchActivity?.SetStatus(ActivityStatusCode.Ok);
-                    MoexMetrics.RecordOperationCancelled(
-                        in operationTags, Stopwatch.GetElapsedTime(fetchStart).TotalSeconds);
-                    throw;
-                }
-                catch (OperationCanceledException) when (fetchCts.IsCancellationRequested)
-                {
-                    fetchActivity?.SetStatus(ActivityStatusCode.Error);
-                    pollActivity?.SetStatus(ActivityStatusCode.Error);
-                    MoexRealtimeReceiverLogMessages.TradesInstrumentFetchTimedOut(
-                        _logger, secid, state.Market, _instrumentFetchTimeout);
-                    MoexMetrics.RecordOperationTimeout(
-                        in operationTags, Stopwatch.GetElapsedTime(fetchStart).TotalSeconds);
-                    MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Error);
-                    return;
-                }
-                catch (Exception ex)
-                {
-                    if (ex is MoexSchemaMismatchException)
-                    {
-                        MoexLogMessages.ParseFailed(
-                            _logger, ex, BuildTradeEndpoint(state.Market, secid),
-                            MoexErrorTypes.SchemaMismatch, ex.Message);
-                    }
-                    fetchActivity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-                    pollActivity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-                    MoexMetrics.RecordOperationError(
-                        in operationTags, ex, Stopwatch.GetElapsedTime(fetchStart).TotalSeconds);
-                    MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Error);
-                    throw;
-                }
-            }
-
-            try
-            {
-                if (writer.RowCount > 0)
-                {
-                    int expectedRows = writer.RowCount;
-                    long insertedRows = await writer.FlushAsync(commitCt);
-                    if (insertedRows != expectedRows)
-                    {
-                        throw new InvalidOperationException(
-                            $"ClickHouse подтвердил запись {insertedRows} из {expectedRows} сделок.");
-                    }
-                    state.RowsTotal += insertedRows;
-                    state.LastConfirmedMarketTime = MoexTime.ToDateTimeOffset(lastTime);
-
-                    if (rowFailuresCount == 0)
-                    {
-                        long confirmedTradeNo = lastTradeNo!.Value;
-                        await UpdateCursorAsync(
-                            cursorWriter, secid, state.Market, state.BoardId,
-                            DataKind, null, lastTime, confirmedTradeNo, commitCt);
-                        state.AfterTradeNo = confirmedTradeNo;
-                    }
-                }
-                if (rowFailuresCount > 0)
-                    throw new InvalidOperationException("Страница сделок обработана частично.");
-
-                MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Success);
-                state.LastSuccessfulPollTime = DateTimeOffset.UtcNow;
-                pollActivity?.SetStatus(ActivityStatusCode.Ok);
-            }
-            catch (OperationCanceledException) when (commitCt.IsCancellationRequested)
-            {
-                pollActivity?.SetStatus(ActivityStatusCode.Ok);
-                MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Cancelled);
-                throw;
-            }
-            catch (Exception ex)
-            {
-                pollActivity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-                MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Error);
-                throw;
-            }
-        }
-
-        private async Task PollFuturesAsync(
-            string secid,
-            TradesInstrumentState state,
-            MoexRealtimeRestClient client,
-            ClickHouseInsertExecutor executor,
-            StreamCursorWriter cursorWriter,
-            CancellationToken commitCt)
-        {
-            MoexOperationTags operationTags = new(
-                MoexLogSources.RealtimeRest,
-                MoexOperations.RealtimeTradesPoll,
-                MoexDataKinds.Trades,
-                state.Market,
-                MoexFlows.Realtime);
-            StorageInsertContext insertContext = new(
-                operationTags.DataKind, operationTags.Market, MoexFlows.Realtime);
-            ProtobufBatchWriter<RealtimeFuturesTradeRow> writer = new(
-                executor,
-                MoexSeriesRegistry.RealtimeFuturesTradesTable,
-                RealtimeFuturesTradeRow.InsertColumns,
-                insertContext);
-            using Activity? pollActivity =
-                MoexTelemetry.ActivitySource.StartActivity("moex.realtime.instrument.poll");
-            pollActivity?.SetTag(MoexTelemetryAttributes.DataKind, operationTags.DataKind);
-            pollActivity?.SetTag(MoexTelemetryAttributes.Market, operationTags.Market);
-            pollActivity?.SetTag(MoexTelemetryAttributes.Secid, secid);
-
-            long fetchStart = Stopwatch.GetTimestamp();
-            int acceptedRowsCount = 0;
-            int rowFailuresCount = 0;
-            DateTime lastTime = default;
-            long? lastTradeNo = null;
-            using (CancellationTokenSource fetchCts =
-                   CancellationTokenSource.CreateLinkedTokenSource(commitCt))
-            {
-                fetchCts.CancelAfter(_instrumentFetchTimeout);
-                using Activity? fetchActivity =
-                    MoexTelemetry.ActivitySource.StartActivity("moex.realtime.fetch");
-                fetchActivity?.SetTag(MoexTelemetryAttributes.Source, operationTags.Source);
-                fetchActivity?.SetTag(MoexTelemetryAttributes.DataKind, operationTags.DataKind);
-                fetchActivity?.SetTag(MoexTelemetryAttributes.Market, operationTags.Market);
-                fetchActivity?.SetTag(MoexTelemetryAttributes.Secid, secid);
-                try
-                {
-                    using (RentedBuffer body = await client.GetFuturesTradesAsync(
-                               secid, state.AfterTradeNo, cancellationToken: fetchCts.Token))
-                    {
-                        MoexRealtimeParser.ParseFuturesTrades(
-                            body.Span, secid, writer, state.AfterTradeNo,
-                            appendRows: true, logger: _logger,
-                            out _, out acceptedRowsCount, out rowFailuresCount,
-                            out lastTime, out lastTradeNo, out _, out _, out _);
-                    }
-                    RecordTradeRowsReceived(operationTags, acceptedRowsCount);
-                    MoexMetrics.RecordOperationSuccess(
-                        in operationTags, Stopwatch.GetElapsedTime(fetchStart).TotalSeconds);
-                    fetchActivity?.SetStatus(ActivityStatusCode.Ok);
-                }
-                catch (OperationCanceledException) when (commitCt.IsCancellationRequested)
-                {
-                    fetchActivity?.SetStatus(ActivityStatusCode.Ok);
-                    MoexMetrics.RecordOperationCancelled(
-                        in operationTags, Stopwatch.GetElapsedTime(fetchStart).TotalSeconds);
-                    throw;
-                }
-                catch (OperationCanceledException) when (fetchCts.IsCancellationRequested)
-                {
-                    fetchActivity?.SetStatus(ActivityStatusCode.Error);
-                    pollActivity?.SetStatus(ActivityStatusCode.Error);
-                    MoexRealtimeReceiverLogMessages.TradesInstrumentFetchTimedOut(
-                        _logger, secid, state.Market, _instrumentFetchTimeout);
-                    MoexMetrics.RecordOperationTimeout(
-                        in operationTags, Stopwatch.GetElapsedTime(fetchStart).TotalSeconds);
-                    MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Error);
-                    return;
-                }
-                catch (Exception ex)
-                {
-                    if (ex is MoexSchemaMismatchException)
-                    {
-                        MoexLogMessages.ParseFailed(
-                            _logger, ex, BuildTradeEndpoint(state.Market, secid),
-                            MoexErrorTypes.SchemaMismatch, ex.Message);
-                    }
-                    fetchActivity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-                    pollActivity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-                    MoexMetrics.RecordOperationError(
-                        in operationTags, ex, Stopwatch.GetElapsedTime(fetchStart).TotalSeconds);
-                    MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Error);
-                    throw;
-                }
-            }
-
-            try
-            {
-                if (writer.RowCount > 0)
-                {
-                    int expectedRows = writer.RowCount;
-                    long insertedRows = await writer.FlushAsync(commitCt);
-                    if (insertedRows != expectedRows)
-                    {
-                        throw new InvalidOperationException(
-                            $"ClickHouse подтвердил запись {insertedRows} из {expectedRows} сделок.");
-                    }
-                    state.RowsTotal += insertedRows;
-                    state.LastConfirmedMarketTime = MoexTime.ToDateTimeOffset(lastTime);
-
-                    if (rowFailuresCount == 0)
-                    {
-                        long confirmedTradeNo = lastTradeNo!.Value;
-                        await UpdateCursorAsync(
-                            cursorWriter, secid, state.Market, state.BoardId,
-                            DataKind, null, lastTime, confirmedTradeNo, commitCt);
-                        state.AfterTradeNo = confirmedTradeNo;
-                    }
-                }
-                if (rowFailuresCount > 0)
-                    throw new InvalidOperationException("Страница сделок обработана частично.");
-
-                MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Success);
-                state.LastSuccessfulPollTime = DateTimeOffset.UtcNow;
-                pollActivity?.SetStatus(ActivityStatusCode.Ok);
-            }
-            catch (OperationCanceledException) when (commitCt.IsCancellationRequested)
-            {
-                pollActivity?.SetStatus(ActivityStatusCode.Ok);
-                MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Cancelled);
-                throw;
-            }
-            catch (Exception ex)
-            {
-                pollActivity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-                MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Error);
-                throw;
-            }
-        }
-        private static void RecordTradeRowsReceived(MoexOperationTags operationTags, int rowCount)
-        {
-            TagList rowsTags = new TagList
-            {
-                { MoexTelemetryAttributes.Source, operationTags.Source },
-                { MoexTelemetryAttributes.DataKind, operationTags.DataKind },
-                { MoexTelemetryAttributes.Market, operationTags.Market },
-                { MoexTelemetryAttributes.Flow, operationTags.Flow },
+                MoexMarkets.Stock => PollTradesAsync<RealtimeStockTradeRow>(
+                    secid, state, pageReader, executor, cursorWriter,
+                    MoexColumnSets.TradesStock, MoexSeriesRegistry.RealtimeStockTradesTable,
+                    RealtimeStockTradeRow.InsertColumns, commitCt),
+                MoexMarkets.Futures => PollTradesAsync<RealtimeFuturesTradeRow>(
+                    secid, state, pageReader, executor, cursorWriter,
+                    MoexColumnSets.TradesFutures, MoexSeriesRegistry.RealtimeFuturesTradesTable,
+                    RealtimeFuturesTradeRow.InsertColumns, commitCt),
+                _ => throw new InvalidOperationException($"Неизвестный рынок инструмента приёмника: '{state.Market}'."),
             };
-            MoexMetrics.RowsReceived.Add(rowCount, rowsTags);
         }
 
-        private static string BuildTradeEndpoint(string market, string secid)
+        private async Task PollTradesAsync<
+            [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TRow>(
+            string secid, TradesInstrumentState state, MoexPageReader pageReader,
+            ClickHouseInsertExecutor executor, StreamCursorWriter cursorWriter,
+            ImmutableArray<string> columns, string table, IReadOnlyList<string> insertColumns,
+            CancellationToken commitCt)
+            where TRow : struct
         {
-            if (market == MoexMarkets.Stock)
-                return $"/engines/stock/markets/shares/boards/TQBR/securities/{secid}/trades.json";
-            return $"/engines/futures/markets/forts/boards/RFUD/securities/{secid}/trades.json";
+            MoexOperationTags operationTags = new(
+                MoexLogSources.RealtimeRest, MoexOperations.RealtimeTradesPoll,
+                MoexDataKinds.Trades, state.Market, MoexFlows.Realtime);
+            StorageInsertContext insertContext = new(
+                operationTags.DataKind, operationTags.Market, MoexFlows.Realtime);
+            ProtobufBatchWriter<TRow> writer = new(executor, table, insertColumns, insertContext);
+            MoexReadState readState = new(_logger, operationTags, secid, afterTradeNo: state.AfterTradeNo);
+            using Activity? pollActivity =
+                MoexTelemetry.ActivitySource.StartActivity("moex.realtime.instrument.poll");
+            pollActivity?.SetTag(MoexTelemetryAttributes.DataKind, operationTags.DataKind);
+            pollActivity?.SetTag(MoexTelemetryAttributes.Market, operationTags.Market);
+            pollActivity?.SetTag(MoexTelemetryAttributes.Secid, secid);
+            try
+            {
+                string method = MoexRequestBuilder.CreateMarketMethod(state.Market, secid, "trades");
+                await pageReader.ReadPagesAsync(
+                    method, MoexRequestBuilder.CreateTradesQuery(state.Market, state.AfterTradeNo),
+                    "trades", columns, PaginationKind.None, dayRange: null, secid, operationTags,
+                    writer, candleWriter: null, lastSourceTime: null, ingestPriority: 0,
+                    readState, beforeRequest: null, afterPage: null, commitCt, _instrumentFetchTimeout);
+                if (writer.RowCount > 0)
+                {
+                    int expectedRows = writer.RowCount;
+                    long insertedRows = await writer.FlushAsync(commitCt);
+                    if (insertedRows != expectedRows)
+                        throw new InvalidOperationException("Пачка сделок не записана полностью.");
+                    state.RowsTotal += insertedRows;
+                    DateTime lastTime = readState.TradeSourceTime!.Value;
+                    state.LastConfirmedMarketTime = MoexTime.ToDateTimeOffset(lastTime);
+                    if (readState.RowsSkipped == 0)
+                    {
+                        long confirmedTradeNo = readState.LastTradeNo!.Value;
+                        await UpdateCursorAsync(cursorWriter, secid, state.Market, state.BoardId,
+                            DataKind, null, lastTime, confirmedTradeNo, commitCt);
+                        state.AfterTradeNo = confirmedTradeNo;
+                    }
+                }
+                if (readState.RowsSkipped > 0)
+                    throw new InvalidOperationException("Страница сделок обработана частично.");
+                MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Success);
+                state.LastSuccessfulPollTime = DateTimeOffset.UtcNow;
+                pollActivity?.SetStatus(ActivityStatusCode.Ok);
+            }
+            catch (OperationCanceledException) when (commitCt.IsCancellationRequested)
+            {
+                pollActivity?.SetStatus(ActivityStatusCode.Ok);
+                MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Cancelled);
+                throw;
+            }
+            catch (MoexTimeoutException exception) when (exception.TimeoutSource == "instrument_fetch")
+            {
+                MoexRealtimeReceiverLogMessages.TradesInstrumentFetchTimedOut(
+                    _logger, secid, state.Market, _instrumentFetchTimeout);
+                pollActivity?.SetStatus(ActivityStatusCode.Error);
+                MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Error);
+            }
+            catch (Exception exception)
+            {
+                pollActivity?.SetStatus(ActivityStatusCode.Error, exception.Message);
+                MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Error);
+                throw;
+            }
         }
 
         private static async Task UpdateCursorAsync(
@@ -539,134 +319,35 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
         }
 
         private async Task<(long TradeNo, DateTime SourceTime)?> TrySeedTailAsync(
-            ReceiverInstrument instrument,
-            MoexRealtimeRestClient client,
-            CancellationToken ct)
+            ReceiverInstrument instrument, MoexPageReader pageReader, CancellationToken ct)
         {
-            Dictionary<string, string> reversedParams =
-                new Dictionary<string, string> { ["reversed"] = "1" };
-
-            MoexOperationTags operationTags = new MoexOperationTags(
-                MoexLogSources.RealtimeRest,
-                MoexOperations.RealtimeTradesPoll,
-                MoexDataKinds.Trades,
-                instrument.Market,
-                MoexFlows.Realtime);
-
-            using Activity? fetchActivity =
-                MoexTelemetry.ActivitySource.StartActivity("moex.realtime.fetch");
-            fetchActivity?.SetTag(MoexTelemetryAttributes.Source, operationTags.Source);
-            fetchActivity?.SetTag(MoexTelemetryAttributes.DataKind, operationTags.DataKind);
-            fetchActivity?.SetTag(MoexTelemetryAttributes.Market, operationTags.Market);
-            fetchActivity?.SetTag(MoexTelemetryAttributes.Secid, instrument.Secid);
-
-            long fetchStart = Stopwatch.GetTimestamp();
-
-            try
-            {
-                (long TradeNo, DateTime SourceTime)? tail;
-                if (instrument.Market == MoexMarkets.Stock)
-                {
-                    int acceptedRowsCount;
-                    int rowFailuresCount;
-                    long? maxTradeNo;
-                    DateTime? maxTradeNoTime;
-                    Exception? maxTradeNoTimeFailure;
-                    using (RentedBuffer body = await client.GetStockTradesAsync(
-                               instrument.Secid, null, reversedParams, ct))
-                    {
-                        MoexRealtimeParser.ParseStockTrades(
-                            body.Span, instrument.Secid, writer: null, afterTradeNo: null,
-                            appendRows: false, logger: _logger,
-                            out _, out acceptedRowsCount, out rowFailuresCount,
-                            out _, out _, out maxTradeNo,
-                            out maxTradeNoTime, out maxTradeNoTimeFailure);
-                    }
-                    RecordTradeRowsReceived(operationTags, acceptedRowsCount);
-                    if (rowFailuresCount > 0)
-                        throw new InvalidOperationException("Хвост сделок обработан частично.");
-                    tail = PickTail(
-                        maxTradeNo, maxTradeNoTime, maxTradeNoTimeFailure);
-                }
-                else if (instrument.Market == MoexMarkets.Futures)
-                {
-                    int acceptedRowsCount;
-                    int rowFailuresCount;
-                    long? maxTradeNo;
-                    DateTime? maxTradeNoTime;
-                    Exception? maxTradeNoTimeFailure;
-                    using (RentedBuffer body = await client.GetFuturesTradesAsync(
-                               instrument.Secid, null, reversedParams, ct))
-                    {
-                        MoexRealtimeParser.ParseFuturesTrades(
-                            body.Span, instrument.Secid, writer: null, afterTradeNo: null,
-                            appendRows: false, logger: _logger,
-                            out _, out acceptedRowsCount, out rowFailuresCount,
-                            out _, out _, out maxTradeNo,
-                            out maxTradeNoTime, out maxTradeNoTimeFailure);
-                    }
-                    RecordTradeRowsReceived(operationTags, acceptedRowsCount);
-                    if (rowFailuresCount > 0)
-                        throw new InvalidOperationException("Хвост сделок обработан частично.");
-                    tail = PickTail(
-                        maxTradeNo, maxTradeNoTime, maxTradeNoTimeFailure);
-                }
-                else
-                {
-                    throw new InvalidOperationException(
-                        $"Неизвестный рынок инструмента приёмника: '{instrument.Market}'.");
-                }
-
-                MoexMetrics.RecordOperationSuccess(
-                    in operationTags, Stopwatch.GetElapsedTime(fetchStart).TotalSeconds);
-                fetchActivity?.SetStatus(ActivityStatusCode.Ok);
-                return tail;
-            }
-            catch (OperationCanceledException)
-            {
-                fetchActivity?.SetStatus(ActivityStatusCode.Ok);
-                MoexMetrics.RecordOperationCancelled(
-                    in operationTags, Stopwatch.GetElapsedTime(fetchStart).TotalSeconds);
-                throw;
-            }
-            catch (Exception ex)
-            {
-                if (ex is MoexSchemaMismatchException)
-                {
-                    MoexLogMessages.ParseFailed(
-                        _logger, ex, BuildTradeEndpoint(instrument.Market, instrument.Secid),
-                        MoexErrorTypes.SchemaMismatch, ex.Message);
-                }
-                fetchActivity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-                MoexMetrics.RecordOperationError(
-                    in operationTags, ex, Stopwatch.GetElapsedTime(fetchStart).TotalSeconds);
-                throw;
-            }
-        }
-
-        private static (long TradeNo, DateTime SourceTime)? PickTail(
-            long? maxTradeNo,
-            DateTime? maxTradeNoTime,
-            Exception? maxTradeNoTimeFailure)
-        {
-            // Строки с пустым номером сделки холодный старт пропускает молча — их отсеял
-            // сам разборщик, отбирая наибольший номер. Общий признак отвергнутой строки
-            // на этом пути не смотрят вовсе: сегодня отбор хвоста страницу не отвергает.
-            if (maxTradeNo is null)
+            Dictionary<string, string> reversedParams = new() { ["reversed"] = "1" };
+            MoexOperationTags operationTags = new(
+                MoexLogSources.RealtimeRest, MoexOperations.RealtimeTradesPoll,
+                MoexDataKinds.Trades, instrument.Market, MoexFlows.Realtime);
+            MoexReadState readState = new(_logger, operationTags, instrument.Secid);
+            string method = MoexRequestBuilder.CreateMarketMethod(instrument.Market, instrument.Secid, "trades");
+            IReadOnlyDictionary<string, string> query = MoexRequestBuilder.CreateTradesQuery(
+                instrument.Market, afterTradeNo: null, reversedParams);
+            if (instrument.Market == MoexMarkets.Stock)
+                await pageReader.ReadPagesAsync<RealtimeStockTradeRow>(
+                    method, query, "trades", MoexColumnSets.TradesStock, PaginationKind.None,
+                    dayRange: null, instrument.Secid, operationTags, writer: null, candleWriter: null,
+                    lastSourceTime: null, ingestPriority: 0, readState,
+                    beforeRequest: null, afterPage: null, ct, _instrumentFetchTimeout);
+            else if (instrument.Market == MoexMarkets.Futures)
+                await pageReader.ReadPagesAsync<RealtimeFuturesTradeRow>(
+                    method, query, "trades", MoexColumnSets.TradesFutures, PaginationKind.None,
+                    dayRange: null, instrument.Secid, operationTags, writer: null, candleWriter: null,
+                    lastSourceTime: null, ingestPriority: 0, readState,
+                    beforeRequest: null, afterPage: null, ct, _instrumentFetchTimeout);
+            if (readState.RowsSkipped > 0)
+                throw new InvalidOperationException("Хвост сделок обработан частично.");
+            if (readState.LastTradeNo is not long tradeNo)
                 return null;
-
-            // Но у выбранной строки момент обязан быть: сегодня отбор хвоста вызывает сборку
-            // момента именно на ней, и она отказывает. Причин отказа две и они различны —
-            // пустые дата или время дают один отказ, непустые неверного формата другой, —
-            // поэтому поднимается сохранённая причина, а не одна на оба случая.
-            if (maxTradeNoTime is null)
-            {
-                throw maxTradeNoTimeFailure
-                    ?? new InvalidOperationException(
-                        "Строка статистики отвергнута: пустые дата или время торгов.");
-            }
-
-            return (maxTradeNo.Value, maxTradeNoTime.Value);
+            if (readState.TradeSourceTime is not DateTime sourceTime)
+                throw new InvalidOperationException("Не определено время выбранной сделки.");
+            return (tradeNo, sourceTime);
         }
 
         protected override void LogInstrumentPreparationFailed(Exception exception, string secid)

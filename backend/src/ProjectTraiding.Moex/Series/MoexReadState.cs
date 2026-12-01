@@ -26,12 +26,13 @@ internal sealed class MoexReadState
         MoexOperationTags operationTags,
         string secId,
         DateTime? confirmedSourceTime = null,
-        int? candleInterval = null, DateTime? sourceTimeUpperBound = null)
+        int? candleInterval = null, DateTime? sourceTimeUpperBound = null, long? afterTradeNo = null)
     {
         _logger = logger;
         _operationTags = operationTags;
         _secId = secId;
         _confirmedSourceTime = confirmedSourceTime;
+        LastTradeNo = afterTradeNo;
         CandleInterval = candleInterval;
         SourceTimeUpperBound = sourceTimeUpperBound;
         IsRealtimeCandles = operationTags.Flow == MoexFlows.Realtime
@@ -41,6 +42,22 @@ internal sealed class MoexReadState
     public int? CandleInterval { get; }
     public DateTime? SourceTimeUpperBound { get; }
     public bool IsRealtimeCandles { get; }
+
+    public long? LastTradeNo { get; private set; }
+    public DateTime? TradeSourceTime { get; private set; }
+
+    public void RecordTrade(long tradeNo, DateTime? sourceTime, bool tail)
+    {
+        if (sourceTime is not DateTime time)
+            throw new InvalidOperationException("Не определено время сделки.");
+        if (!tail && LastTradeNo is long previous && tradeNo <= previous)
+            throw new InvalidOperationException("Нарушен порядок номеров сделок.");
+        if (!tail || LastTradeNo is null || tradeNo > LastTradeNo.Value)
+        {
+            LastTradeNo = tradeNo;
+            TradeSourceTime = time;
+        }
+    }
 
     public long RowsRead { get; private set; }
     public long RowsSkipped { get; private set; }

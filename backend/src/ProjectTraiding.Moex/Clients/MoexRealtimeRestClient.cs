@@ -23,7 +23,6 @@ namespace ProjectTraiding.Moex.Clients
     ///   futures trades:    /engines/futures/markets/forts/boards/RFUD/securities/{ticker}/trades.json
     ///   futures candles:   /engines/futures/markets/forts/boards/RFUD/securities/{ticker}/candles.json
     /// 
-    /// Парсинг ответов приёма выполняет статический MoexRealtimeParser.
     /// </summary>
     public class MoexRealtimeRestClient
     {

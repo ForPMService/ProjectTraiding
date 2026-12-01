@@ -41,25 +41,25 @@ public sealed class MoexPageReader
     }
 
     private static ImmutableArray<string> ColumnsFor<
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TRow>(
-        ProtobufBatchWriter<TRow> writer)
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TRow>()
         where TRow : struct
-        => writer switch
-        {
-            ProtobufBatchWriter<TradeStatsStockRow> => MoexColumnSets.TradeStatsStock,
-            ProtobufBatchWriter<TradeStatsFuturesRow> => MoexColumnSets.TradeStatsFutures,
-            ProtobufBatchWriter<ObStatsStockRow> => MoexColumnSets.ObStatsStock,
-            ProtobufBatchWriter<ObStatsFuturesRow> => MoexColumnSets.ObStatsFutures,
-            ProtobufBatchWriter<OrderStatsStockRow> => MoexColumnSets.OrderStatsStock,
-            ProtobufBatchWriter<Hi2StockRow> => MoexColumnSets.Hi2Stock,
-            ProtobufBatchWriter<Hi2FuturesRow> => MoexColumnSets.Hi2Futures,
-            ProtobufBatchWriter<MegaAlertsStockRow> => MoexColumnSets.MegaAlertsStock,
-            ProtobufBatchWriter<MegaAlertsFuturesRow> => MoexColumnSets.MegaAlertsFutures,
-            ProtobufBatchWriter<FutoiRow> => MoexColumnSets.Futoi,
-            ProtobufBatchWriter<CandleRow> => MoexColumnSets.Candles,
-            ProtobufBatchWriter<RealtimeOrderbookRow> => MoexColumnSets.Orderbook,
-            _ => throw new NotSupportedException($"Тип строки {typeof(TRow).Name} ещё не переведён."),
-        };
+    {
+        if (typeof(TRow) == typeof(TradeStatsStockRow)) return MoexColumnSets.TradeStatsStock;
+        if (typeof(TRow) == typeof(TradeStatsFuturesRow)) return MoexColumnSets.TradeStatsFutures;
+        if (typeof(TRow) == typeof(ObStatsStockRow)) return MoexColumnSets.ObStatsStock;
+        if (typeof(TRow) == typeof(ObStatsFuturesRow)) return MoexColumnSets.ObStatsFutures;
+        if (typeof(TRow) == typeof(OrderStatsStockRow)) return MoexColumnSets.OrderStatsStock;
+        if (typeof(TRow) == typeof(Hi2StockRow)) return MoexColumnSets.Hi2Stock;
+        if (typeof(TRow) == typeof(Hi2FuturesRow)) return MoexColumnSets.Hi2Futures;
+        if (typeof(TRow) == typeof(MegaAlertsStockRow)) return MoexColumnSets.MegaAlertsStock;
+        if (typeof(TRow) == typeof(MegaAlertsFuturesRow)) return MoexColumnSets.MegaAlertsFutures;
+        if (typeof(TRow) == typeof(FutoiRow)) return MoexColumnSets.Futoi;
+        if (typeof(TRow) == typeof(CandleRow)) return MoexColumnSets.Candles;
+        if (typeof(TRow) == typeof(RealtimeOrderbookRow)) return MoexColumnSets.Orderbook;
+        if (typeof(TRow) == typeof(RealtimeStockTradeRow)) return MoexColumnSets.TradesStock;
+        if (typeof(TRow) == typeof(RealtimeFuturesTradeRow)) return MoexColumnSets.TradesFutures;
+        throw new NotSupportedException($"Тип строки {typeof(TRow).Name} ещё не переведён.");
+    }
 
     internal async Task ReadPagesAsync<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TRow>(
@@ -71,13 +71,16 @@ public sealed class MoexPageReader
         (DateOnly From, DateOnly Till)? dayRange,
         string secId,
         MoexOperationTags operationTags,
-        ProtobufBatchWriter<TRow> writer, ProtobufBatchWriter<CandleRow>? candleWriter,
+        ProtobufBatchWriter<TRow>? writer, ProtobufBatchWriter<CandleRow>? candleWriter,
         DateTime? lastSourceTime, uint ingestPriority,
         MoexReadState state, Action? beforeRequest, BetweenPages? afterPage,
         CancellationToken cancellationToken, TimeSpan? fetchBudget = null)
         where TRow : struct
     {
-        if (inputColumns != ColumnsFor(writer))
+        if (writer is null && typeof(TRow) != typeof(RealtimeStockTradeRow)
+            && typeof(TRow) != typeof(RealtimeFuturesTradeRow))
+            throw new ArgumentNullException(nameof(writer));
+        if (inputColumns != ColumnsFor<TRow>())
             throw new ArgumentException(
                 "Схема ответа не соответствует типу строки.", nameof(inputColumns));
 
@@ -238,7 +241,7 @@ public sealed class MoexPageReader
         string clientName, string method, IReadOnlyDictionary<string, string> query,
         string rootKey, ImmutableArray<string> inputColumns, string secId,
         MoexOperationTags operationTags, MoexReadState state, bool readCursor,
-        ProtobufBatchWriter<TRow> writer,
+        ProtobufBatchWriter<TRow>? writer,
         ProtobufBatchWriter<CandleRow>? candleWriter, DateTime? lastSourceTime, uint ingestPriority,
         CancellationToken cancellationToken, CancellationToken hostToken, TimeSpan? pageBudget)
         where TRow : struct
@@ -309,9 +312,12 @@ public sealed class MoexPageReader
         {
             if (parserStarted && parseSucceeded)
             {
-                bool expired = pageBudget is TimeSpan budget
+                bool cancelled = hostToken.IsCancellationRequested;
+                bool expired = !cancelled && pageBudget is TimeSpan budget
                     && (state.LastPageElapsed >= budget || cancellationToken.IsCancellationRequested);
-                RecordPageMetrics(operationTags, state, !expired);
+                RecordPageMetrics(operationTags, state, !expired && !cancelled);
+                if (cancelled)
+                    MoexMetrics.RecordOperationCancelled(in operationTags, state.LastPageElapsed.TotalSeconds);
                 if (expired)
                 {
                     pageActivity?.SetStatus(ActivityStatusCode.Error);
@@ -326,7 +332,7 @@ public sealed class MoexPageReader
     private static (int SourceRows, PaginationCursorDTO Cursor) ParsePage<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TRow>(
         ReadOnlySpan<byte> body, string rootKey, ImmutableArray<string> inputColumns,
-        bool readCursor, string secId, ProtobufBatchWriter<TRow> writer,
+        bool readCursor, string secId, ProtobufBatchWriter<TRow>? writer,
         ProtobufBatchWriter<CandleRow>? candleWriter, DateTime? lastSourceTime, uint ingestPriority,
         MoexReadState state, CancellationToken cancellationToken)
         where TRow : struct
@@ -392,7 +398,7 @@ public sealed class MoexPageReader
     private static int ReadDataRows<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TRow>(
         ref Utf8JsonReader reader, string rootKey, ImmutableArray<string> inputColumns,
-        string secId, ProtobufBatchWriter<TRow> writer,
+        string secId, ProtobufBatchWriter<TRow>? writer,
         ProtobufBatchWriter<CandleRow>? candleWriter, DateTime? lastSourceTime, uint ingestPriority,
         MoexReadState state, CancellationToken cancellationToken)
         where TRow : struct
@@ -404,7 +410,9 @@ public sealed class MoexPageReader
         for (; reader.Read() && reader.TokenType != JsonTokenType.EndArray; rowIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            state.RecordPhysicalRow(receivedMetric: writer is not ProtobufBatchWriter<RealtimeOrderbookRow>);
+            bool parsedRowsMetric = typeof(TRow) == typeof(RealtimeOrderbookRow)
+                || typeof(TRow) == typeof(RealtimeStockTradeRow) || typeof(TRow) == typeof(RealtimeFuturesTradeRow);
+            state.RecordPhysicalRow(receivedMetric: !parsedRowsMetric);
             if (reader.TokenType != JsonTokenType.StartArray)
             {
                 state.RecordSkipped(rowIndex, null, "Строка data не является массивом.");
@@ -419,7 +427,33 @@ public sealed class MoexPageReader
             int columnIndex;
             string? error;
 
-            switch (writer)
+            if (typeof(TRow) == typeof(RealtimeStockTradeRow))
+            {
+                ok = TradesParser.TryReadStockRow(ref reader, columns.Length, secId,
+                    out RealtimeStockTradeRow tradeRow, out sourceTime, out columnIndex, out error);
+                if (ok)
+                {
+                    state.RecordTrade(tradeRow.TradeNo, sourceTime, tail: writer is null);
+                    if (writer is not null)
+                        ParseHelpersUtf8.AppendRow(writer,
+                            in System.Runtime.CompilerServices.Unsafe.As<RealtimeStockTradeRow, TRow>(ref tradeRow));
+                    appended = true;
+                }
+            }
+            else if (typeof(TRow) == typeof(RealtimeFuturesTradeRow))
+            {
+                ok = TradesParser.TryReadFuturesRow(ref reader, columns.Length, secId,
+                    out RealtimeFuturesTradeRow tradeRow, out sourceTime, out columnIndex, out error);
+                if (ok)
+                {
+                    state.RecordTrade(tradeRow.TradeNo, sourceTime, tail: writer is null);
+                    if (writer is not null)
+                        ParseHelpersUtf8.AppendRow(writer,
+                            in System.Runtime.CompilerServices.Unsafe.As<RealtimeFuturesTradeRow, TRow>(ref tradeRow));
+                    appended = true;
+                }
+            }
+            else switch (writer)
             {
                 case ProtobufBatchWriter<TradeStatsStockRow> stockWriter:
                     ok = TradeStatsHistoryParser.TryReadStockRow(
@@ -513,7 +547,7 @@ public sealed class MoexPageReader
                 continue;
             }
 
-            state.RecordParsedValidRow(receivedMetric: writer is ProtobufBatchWriter<RealtimeOrderbookRow>);
+            state.RecordParsedValidRow(receivedMetric: parsedRowsMetric);
             if (appended)
                 state.RecordAccepted(sourceTime);
         }

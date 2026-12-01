@@ -128,16 +128,6 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
         public static partial void CandlesIntervalPollFailed(
             ILogger logger, Exception exception, string secid, string market, int candleInterval);
 
-        [LoggerMessage(EventId = 488, EventName = "MoexCandlesReceiverRowSkipped", Level = LogLevel.Warning,
-            Message = "MOEX candle row skipped: secid={Secid}, dataKind={DataKind}, interval={CandleInterval}, position={Position}, reason={Reason}.")]
-        public static partial void CandleRowSkipped(
-            ILogger logger, string secid, string dataKind, int candleInterval, int position, string reason);
-
-        [LoggerMessage(EventId = 496, EventName = "MoexRealtimeRowSkipped", Level = LogLevel.Warning,
-            Message = "MOEX row skipped: secid={Secid}, dataKind={DataKind}, position={Position}, reason={Reason}")]
-        public static partial void RealtimeRowSkipped(
-            ILogger logger, string secid, string dataKind, int position, string reason);
-
         [LoggerMessage(EventId = 482, EventName = "MoexTradesReceiverInstrumentStopped", Level = LogLevel.Information,
             Message = "Trades receiver instrument stopped: secid={Secid}, rows={RowsTotal}.")]
         public static partial void TradesInstrumentStopped(
