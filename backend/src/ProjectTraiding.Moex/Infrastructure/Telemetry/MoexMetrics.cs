@@ -65,13 +65,13 @@ public static class MoexMetrics
     // ══════════════════════════════════════════════
 
     /// <summary>
-    /// Количество строк, полученных от источника и успешно разобранных.
-    /// Сравнивается с числом успешно вставленных строк того же разреза.
+    /// Физические строки ответа после полностью завершённого разбора массива data,
+    /// независимо от проверки или принятия отдельных строк для записи.
     /// </summary>
     public static readonly Counter<long> RowsReceived =
         Meter.CreateCounter<long>(
             "moex.rows.received",
-            description: "MOEX rows received and parsed total");
+            description: "MOEX physical rows in fully parsed responses total");
 
     /// <summary>
     /// Количество строк, отвергнутых разбором. Ненулевое значение означает неполное

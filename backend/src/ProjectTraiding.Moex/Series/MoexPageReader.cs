@@ -84,6 +84,9 @@ public sealed class MoexPageReader
             throw new ArgumentException(
                 "Схема ответа не соответствует типу строки.", nameof(inputColumns));
 
+        bool isHistoryPagination = operationTags.Flow == MoexFlows.History
+            && pagination != PaginationKind.None;
+
         Dictionary<string, string>? writableQuery =
             pagination == PaginationKind.None
                 ? null
@@ -162,7 +165,7 @@ public sealed class MoexPageReader
                 (int SourceRows, PaginationCursorDTO Cursor) page = await ReadPageAsync(
                     clientName, method, query, rootKey, inputColumns, secId, operationTags,
                     state, readCursor, writer, candleWriter, lastSourceTime, ingestPriority,
-                    fetchCts?.Token ?? cancellationToken, cancellationToken,
+                    isHistoryPagination, fetchCts?.Token ?? cancellationToken, cancellationToken,
                     fetchCts is null ? null : remaining);
                 sourceRows = page.SourceRows;
                 cursor = page.Cursor;
@@ -227,7 +230,7 @@ public sealed class MoexPageReader
                 await afterPage(cancellationToken);
             if (!hasNext)
             {
-                if (pagination != PaginationKind.None)
+                if (isHistoryPagination)
                     MoexLogMessages.PaginationStopped(
                         _logger, method, "range_exhausted", pages, totalRows);
                 break;
@@ -242,7 +245,8 @@ public sealed class MoexPageReader
         MoexOperationTags operationTags, MoexReadState state, bool readCursor,
         ProtobufBatchWriter<TRow>? writer,
         ProtobufBatchWriter<CandleRow>? candleWriter, DateTime? lastSourceTime, uint ingestPriority,
-        CancellationToken cancellationToken, CancellationToken hostToken, TimeSpan? pageBudget)
+        bool isHistoryPagination, CancellationToken cancellationToken,
+        CancellationToken hostToken, TimeSpan? pageBudget)
         where TRow : struct
     {
         long pageStart = Stopwatch.GetTimestamp();
@@ -289,6 +293,7 @@ public sealed class MoexPageReader
                 _logger, exception, method, MoexErrorTypes.SchemaMismatch, exception.Message);
             MoexLogMessages.HistoryOperationFailed(
                 _logger, exception, secId, operationTags.DataKind, operationTags.Operation,
+                operationTags.Flow,
                 method, state.PageFrom, state.PageTill, state.PagePosition,
                 MoexErrorTypes.SchemaMismatch, exception.Message);
             pageActivity?.SetStatus(ActivityStatusCode.Error, exception.Message);
@@ -300,6 +305,7 @@ public sealed class MoexPageReader
         {
             MoexLogMessages.HistoryOperationFailed(
                 _logger, exception, secId, operationTags.DataKind, operationTags.Operation,
+                operationTags.Flow,
                 method, state.PageFrom, state.PageTill, state.PagePosition,
                 MoexMetrics.ClassifyError(exception), exception.Message);
             pageActivity?.SetStatus(ActivityStatusCode.Error, exception.Message);
@@ -314,7 +320,7 @@ public sealed class MoexPageReader
                 bool cancelled = hostToken.IsCancellationRequested;
                 bool expired = !cancelled && pageBudget is TimeSpan budget
                     && (state.LastPageElapsed >= budget || cancellationToken.IsCancellationRequested);
-                RecordPageMetrics(operationTags, state, !expired && !cancelled);
+                RecordPageMetrics(operationTags, state, isHistoryPagination, !expired && !cancelled);
                 if (cancelled)
                     MoexMetrics.RecordOperationCancelled(in operationTags, state.LastPageElapsed.TotalSeconds);
                 if (expired)
@@ -409,9 +415,7 @@ public sealed class MoexPageReader
         for (; reader.Read() && reader.TokenType != JsonTokenType.EndArray; rowIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            bool parsedRowsMetric = typeof(TRow) == typeof(RealtimeOrderbookRow)
-                || typeof(TRow) == typeof(RealtimeStockTradeRow) || typeof(TRow) == typeof(RealtimeFuturesTradeRow);
-            state.RecordPhysicalRow(receivedMetric: !parsedRowsMetric);
+            state.RecordPhysicalRow();
             if (reader.TokenType != JsonTokenType.StartArray)
             {
                 state.RecordSkipped(rowIndex, null, "Строка data не является массивом.");
@@ -546,7 +550,7 @@ public sealed class MoexPageReader
                 continue;
             }
 
-            state.RecordParsedValidRow(receivedMetric: parsedRowsMetric);
+            state.RecordParsedValidRow();
             if (appended)
                 state.RecordAccepted(sourceTime);
         }
@@ -575,13 +579,16 @@ public sealed class MoexPageReader
         ParseHelpersUtf8.AppendRow(candleWriter, in candle);
     }
 
-    private void RecordPageMetrics(MoexOperationTags operationTags, MoexReadState state, bool succeeded = true)
+    private void RecordPageMetrics(
+        MoexOperationTags operationTags, MoexReadState state,
+        bool isHistoryPagination, bool succeeded)
     {
-        MoexMetrics.PagesReceived.Add(
-            1,
-            new KeyValuePair<string, object?>(MoexTelemetryAttributes.Source, operationTags.Source),
-            new KeyValuePair<string, object?>(MoexTelemetryAttributes.DataKind, operationTags.DataKind),
-            new KeyValuePair<string, object?>(MoexTelemetryAttributes.Market, operationTags.Market));
+        if (isHistoryPagination)
+            MoexMetrics.PagesReceived.Add(
+                1,
+                new KeyValuePair<string, object?>(MoexTelemetryAttributes.Source, operationTags.Source),
+                new KeyValuePair<string, object?>(MoexTelemetryAttributes.DataKind, operationTags.DataKind),
+                new KeyValuePair<string, object?>(MoexTelemetryAttributes.Market, operationTags.Market));
         state.RecordReceivedMetrics();
         state.RecordSkippedDiagnostics();
         if (succeeded)

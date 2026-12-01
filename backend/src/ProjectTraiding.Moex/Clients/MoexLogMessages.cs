@@ -86,10 +86,10 @@ namespace ProjectTraiding.Moex.Clients
         public static partial void RowsSkipped(ILogger logger, string endpoint, int skippedRows);
 
         [LoggerMessage(EventId = 133, EventName = "MoexHistoryRequestOperationFailed", Level = LogLevel.Error,
-            Message = "MOEX history operation failed: secid={Secid}, dataKind={DataKind}, operation={Operation}, endpoint={Endpoint}, from={DateFrom}, till={DateTill}, pagePosition={PagePosition}, error={ErrorType}, reason={Reason}.")]
+            Message = "MOEX operation failed: secid={Secid}, dataKind={DataKind}, operation={Operation}, flow={Flow}, endpoint={Endpoint}, from={DateFrom}, till={DateTill}, pagePosition={PagePosition}, error={ErrorType}, reason={Reason}.")]
         public static partial void HistoryOperationFailed(
             ILogger logger, Exception exception, string secid, string dataKind, string operation,
-            string endpoint, string? dateFrom, string? dateTill, string pagePosition,
+            string flow, string endpoint, string? dateFrom, string? dateTill, string pagePosition,
             string errorType, string reason);
 
         // ── Rate Limiter ────────────────────────────────────────
@@ -151,9 +151,10 @@ namespace ProjectTraiding.Moex.Clients
             ILogger logger, Exception exception);
 
         [LoggerMessage(EventId = 134, EventName = "MoexHistoryRowSkipped", Level = LogLevel.Warning,
-    Message = "MOEX history row skipped: secid={Secid}, dataKind={DataKind}, operation={Operation}, endpoint={Endpoint}, from={DateFrom}, till={DateTill}, pagePosition={PagePosition}, sourcePosition={SourcePosition}, time={SourceTime}, columnIndex={ColumnIndex}, columnName={ColumnName}, reason={Reason}.")]
+    Message = "MOEX row skipped by parser: secid={Secid}, dataKind={DataKind}, operation={Operation}, flow={Flow}, endpoint={Endpoint}, from={DateFrom}, till={DateTill}, pagePosition={PagePosition}, sourcePosition={SourcePosition}, time={SourceTime}, columnIndex={ColumnIndex}, columnName={ColumnName}, reason={Reason}.")]
         public static partial void HistoryRowSkipped(
-            ILogger logger, string secid, string dataKind, string operation, string endpoint,
+            ILogger logger, string secid, string dataKind, string operation, string flow,
+            string endpoint,
             string? dateFrom, string? dateTill, string pagePosition,
             int sourcePosition, DateTime? sourceTime,
             int? columnIndex, string? columnName, string reason);

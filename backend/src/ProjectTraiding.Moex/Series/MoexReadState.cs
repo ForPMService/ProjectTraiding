@@ -64,7 +64,6 @@ internal sealed class MoexReadState
     public long RowsAccepted { get; private set; }
     public long ParsedValidRows { get; private set; }
     public long PhysicalRows { get; private set; }
-    public long RowsReceivedMetric { get; private set; }
     public int SignificantSkippedRows { get; private set; }
     public DateTime? LastSourceTime { get; private set; }
     public DateTime? MaxAcceptedSourceTime { get; private set; }
@@ -77,7 +76,6 @@ internal sealed class MoexReadState
     public int PagePhysicalRows { get; private set; }
     public int PageAcceptedRows { get; private set; }
     public int PageParsedValidRows { get; private set; }
-    public int PageRowsReceivedMetric { get; private set; }
     public int PageSkippedRows { get; private set; }
     public DateTime? PageLastSourceTime { get; private set; }
     public TimeSpan LastPageElapsed { get; set; }
@@ -99,31 +97,26 @@ internal sealed class MoexReadState
         PagePhysicalRows = 0;
         PageAcceptedRows = 0;
         PageParsedValidRows = 0;
-        PageRowsReceivedMetric = 0;
         PageSkippedRows = 0;
         PageLastSourceTime = null;
         LastPageElapsed = TimeSpan.Zero;
     }
 
-    public void RecordPhysicalRow(bool covered = false, bool receivedMetric = false)
+    public void RecordPhysicalRow(bool covered = false)
     {
         PagePhysicalRows++;
         PhysicalRows++;
         if (covered)
             RowsRead++;
-        if (receivedMetric)
-            RecordRowsReceivedMetric();
     }
 
-    public void RecordParsedValidRow(bool receivedMetric = false)
+    public void RecordParsedValidRow()
     {
         PageParsedValidRows++;
         ParsedValidRows++;
-        if (receivedMetric)
-            RecordRowsReceivedMetric();
     }
 
-    public void RecordAccepted(DateTime? sourceTime, bool covered = true, bool receivedMetric = false)
+    public void RecordAccepted(DateTime? sourceTime, bool covered = true)
     {
         PageAcceptedRows++;
         RowsAccepted++;
@@ -136,8 +129,6 @@ internal sealed class MoexReadState
             if (MaxAcceptedSourceTime is null || time > MaxAcceptedSourceTime.Value)
                 MaxAcceptedSourceTime = time;
         }
-        if (receivedMetric)
-            RecordRowsReceivedMetric();
     }
 
     public void RecordSkipped(
@@ -176,6 +167,7 @@ internal sealed class MoexReadState
             _secId,
             _operationTags.DataKind,
             _operationTags.Operation,
+            _operationTags.Flow,
             method,
             from,
             till,
@@ -204,14 +196,6 @@ internal sealed class MoexReadState
             LastSourceTime = value;
     }
 
-    public void RecordRowsReceivedMetric(int count = 1)
-    {
-        if (count <= 0)
-            return;
-        PageRowsReceivedMetric = checked(PageRowsReceivedMetric + count);
-        RowsReceivedMetric = checked(RowsReceivedMetric + count);
-    }
-
     public void RecordSkippedDiagnostics()
     {
         if (_unreportedSkippedRows == 0)
@@ -220,11 +204,16 @@ internal sealed class MoexReadState
         int skippedRows = _unreportedSkippedRows;
         _unreportedSkippedRows = 0;
         MoexLogMessages.RowsSkipped(_logger, _method, skippedRows);
-        MoexMetrics.RowsSkipped.Add(
-            skippedRows,
-            new KeyValuePair<string, object?>(MoexTelemetryAttributes.Source, _operationTags.Source),
-            new KeyValuePair<string, object?>(MoexTelemetryAttributes.DataKind, _operationTags.DataKind),
-            new KeyValuePair<string, object?>(MoexTelemetryAttributes.Market, _operationTags.Market));
+        TagList skippedTags = new()
+        {
+            { MoexTelemetryAttributes.Source, _operationTags.Source },
+            { MoexTelemetryAttributes.DataKind, _operationTags.DataKind },
+            { MoexTelemetryAttributes.Market, _operationTags.Market },
+            { MoexTelemetryAttributes.Flow, _operationTags.Flow },
+        };
+        if (CandleInterval is int interval)
+            skippedTags.Add(MoexTelemetryAttributes.CandleInterval, interval);
+        MoexMetrics.RowsSkipped.Add(skippedRows, skippedTags);
     }
 
     public void RecordReceivedMetrics()
@@ -238,6 +227,6 @@ internal sealed class MoexReadState
         };
         if (CandleInterval is int interval)
             rowsTags.Add(MoexTelemetryAttributes.CandleInterval, interval);
-        MoexMetrics.RowsReceived.Add(PageRowsReceivedMetric, rowsTags);
+        MoexMetrics.RowsReceived.Add(PagePhysicalRows, rowsTags);
     }
 }
