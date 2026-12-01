@@ -158,6 +158,9 @@ public static class MoexOptionsRegistration
                     $"Moex:Realtime:Series:{seriesName}:RequestDelay must not be negative.")
                 .Validate(options => options.InstrumentFetchTimeout > TimeSpan.Zero,
                     $"Moex:Realtime:Series:{seriesName}:InstrumentFetchTimeout must be positive.")
+                .Validate(options => seriesName is not ("trades" or "orderbook" or "candles" or "mega_alerts")
+                    || (options.DataRetryCount == 0 && options.PublicationDelay == TimeSpan.Zero),
+                    $"Moex:Realtime:Series:{seriesName}: event/snapshot polling has no publication delay or data retries.")
                 .Validate(options => options.DataRetryCount >= 0,
                     $"Moex:Realtime:Series:{seriesName}:DataRetryCount must not be negative.")
                 .Validate(options => options.DataRetryInterval >= TimeSpan.Zero

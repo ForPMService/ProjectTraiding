@@ -37,11 +37,11 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
             ILogger<TradesReceiverService> logger,
             MoexRealtimeSeriesOptions options,
             int stalePollIntervals)
-            : base(scopeFactory, options.UpdateInterval!.Value)
+            : base(scopeFactory, options)
         {
             _logger = logger;
             _instrumentFetchTimeout = options.InstrumentFetchTimeout;
-            _stalePollThreshold = options.UpdateInterval.Value * stalePollIntervals;
+            _stalePollThreshold = options.UpdateInterval!.Value * stalePollIntervals;
         }
 
         protected override void LogStarted(TimeSpan pollInterval)

@@ -30,10 +30,11 @@ public sealed class AlgopackCurrentDayService : BackgroundService
     private readonly ILogger<AlgopackCurrentDayService> _logger;
     private readonly int _batchSize;
     private readonly MoexRealtimeSeriesOptions _hi2Options;
-    private readonly TimeOnly _hi2DailyTime;
-    private readonly TimeSpan _hi2RetryInterval;
     private readonly PeriodicKind[] _periodicKinds;
-    private readonly Dictionary<Hi2InstrumentKey, long> _hi2LastAttempts = new();
+    private readonly Dictionary<InstrumentKey, (int Attempts, DateTime NextAttemptAt, bool Complete)> _hi2Attempts = new();
+    private DateOnly _hi2AttemptDate;
+    private readonly HashSet<InstrumentKey> _desiredInstruments = new();
+    private readonly List<InstrumentKey> _removedAttempts = new();
 
     public AlgopackCurrentDayService(
         MoexReceiverInstrumentReader instrumentReader,
@@ -55,8 +56,6 @@ public sealed class AlgopackCurrentDayService : BackgroundService
 
         MoexRealtimeSeriesOptions hi2 = options.Get("hi2");
         _hi2Options = hi2;
-        _hi2DailyTime = hi2.PublicationTimeMsk!.Value;
-        _hi2RetryInterval = hi2.DataRetryInterval;
         _periodicKinds =
         [
             new PeriodicKind("tradestats", options.Get("tradestats")),
@@ -90,7 +89,7 @@ public sealed class AlgopackCurrentDayService : BackgroundService
 
                 try
                 {
-                    await Task.Delay(TurnInterval, stoppingToken);
+                    await Task.Delay(GetDelayUntilNextPoll(), stoppingToken);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
@@ -106,24 +105,35 @@ public sealed class AlgopackCurrentDayService : BackgroundService
 
     private async Task RunTurnAsync(CancellationToken ct)
     {
-        DateOnly today = MoexTime.Today;
-
         for (int i = 0; i < _periodicKinds.Length; i++)
         {
+            ct.ThrowIfCancellationRequested();
             PeriodicKind kind = _periodicKinds[i];
-            long attemptTimestamp = Stopwatch.GetTimestamp();
-            if (kind.HasAttempted
-                && Stopwatch.GetElapsedTime(kind.LastAttemptTimestamp, attemptTimestamp) < kind.Interval)
+            DateTime now = MoexTime.Now;
+            if (kind.NextPollAt == default)
+                kind.NextPollAt = kind.DataKind == "mega_alerts"
+                    ? now + kind.Options.RequestDelay
+                    : NextPublicationPoll(now, kind.Options);
+            bool initial = now >= kind.NextPollAt;
+            if (initial)
             {
-                continue;
+                // TradeStats строит свечу [sourceTime, sourceTime + 4:59].
+                // У других периодических рядов доказан только строгий рост курсора.
+                DateTime nextPoll = kind.DataKind == "mega_alerts"
+                    ? kind.NextPollAt.AddTicks(((now - kind.NextPollAt).Ticks / kind.Interval.Ticks + 1) * kind.Interval.Ticks)
+                    : NextPublicationPoll(now, kind.Options);
+                kind.ExpectedSourceTime = kind.DataKind == "tradestats"
+                    ? (nextPoll - kind.Interval - kind.Options.PublicationDelay - kind.Options.RequestDelay).AddMinutes(-5)
+                    : null;
+                kind.Attempts.Clear();
+                kind.NextPollAt = nextPoll;
             }
-
-            kind.HasAttempted = true;
-            kind.LastAttemptTimestamp = attemptTimestamp;
-
+            if (!initial && !HasDueAttempt(kind.Attempts, now))
+                continue;
             try
             {
-                await RunDataKindAsync(kind, today, ct);
+                await RunDataKindAsync(kind.DataKind, DateOnly.FromDateTime(now), kind.Options,
+                    kind.Attempts, initial, kind.ExpectedSourceTime, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -131,13 +141,23 @@ public sealed class AlgopackCurrentDayService : BackgroundService
             }
             catch (Exception ex)
             {
+                kind.Attempts.Clear();
                 AlgopackCurrentDayLogMessages.DataKindFailed(_logger, ex, kind.DataKind);
             }
         }
 
         try
         {
-            await RunHi2Async(today, ct);
+            DateTime now = MoexTime.Now;
+            DateOnly today = DateOnly.FromDateTime(now);
+            if (_hi2AttemptDate != today)
+            {
+                _hi2Attempts.Clear();
+                _hi2AttemptDate = today;
+            }
+            if (now >= Hi2PublicationPoll(today))
+                await RunDataKindAsync("hi2", today, _hi2Options, _hi2Attempts,
+                    allowInitialRequests: true, expectedSourceTime: null, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -145,31 +165,114 @@ public sealed class AlgopackCurrentDayService : BackgroundService
         }
         catch (Exception ex)
         {
+            CompleteAttempts(_hi2Attempts);
             AlgopackCurrentDayLogMessages.DataKindFailed(_logger, ex, "hi2");
         }
     }
 
-    private async Task RunDataKindAsync(PeriodicKind kind, DateOnly today, CancellationToken ct)
+    private static DateTime NextPublicationPoll(DateTime now, MoexRealtimeSeriesOptions options)
     {
-        string dataKind = kind.DataKind;
+        TimeSpan interval = options.UpdateInterval!.Value;
+        TimeSpan delay = options.PublicationDelay + options.RequestDelay;
+        DateTime reference = now - delay;
+        DateTime boundary = reference.Date.AddTicks(reference.TimeOfDay.Ticks / interval.Ticks * interval.Ticks);
+        return boundary + interval + delay;
+    }
+
+    private DateTime Hi2PublicationPoll(DateOnly date)
+        => date.ToDateTime(_hi2Options.PublicationTimeMsk!.Value)
+            + _hi2Options.PublicationDelay + _hi2Options.RequestDelay;
+
+    private static bool HasDueAttempt(
+        Dictionary<InstrumentKey, (int Attempts, DateTime NextAttemptAt, bool Complete)> attempts, DateTime now)
+    {
+        foreach ((int _, DateTime due, bool complete) in attempts.Values)
+            if (!complete && due <= now)
+                return true;
+        return false;
+    }
+
+    private TimeSpan GetDelayUntilNextPoll()
+    {
+        DateTime now = MoexTime.Now;
+        DateTime next = now + TurnInterval; // Верхняя граница паузы для обновления подписок HI2.
+        foreach (PeriodicKind kind in _periodicKinds)
+        {
+            if (kind.NextPollAt != default && kind.NextPollAt < next)
+                next = kind.NextPollAt;
+            foreach ((int _, DateTime due, bool complete) in kind.Attempts.Values)
+                if (!complete && due < next)
+                    next = due;
+        }
+        DateTime hi2Poll = Hi2PublicationPoll(DateOnly.FromDateTime(now));
+        if (hi2Poll > now && hi2Poll < next)
+            next = hi2Poll;
+        foreach ((int _, DateTime due, bool complete) in _hi2Attempts.Values)
+            if (!complete && due < next)
+                next = due;
+        return next > now ? next - now : TimeSpan.Zero;
+    }
+
+    private void CompleteAttempts(
+        Dictionary<InstrumentKey, (int Attempts, DateTime NextAttemptAt, bool Complete)> attempts)
+    {
+        _removedAttempts.Clear();
+        foreach (InstrumentKey key in attempts.Keys)
+            _removedAttempts.Add(key);
+        foreach (InstrumentKey key in _removedAttempts)
+        {
+            (int count, DateTime due, bool _) = attempts[key];
+            attempts[key] = (count, due, true);
+        }
+    }
+
+    private async Task RunDataKindAsync(
+        string dataKind, DateOnly today, MoexRealtimeSeriesOptions options,
+        Dictionary<InstrumentKey, (int Attempts, DateTime NextAttemptAt, bool Complete)> attempts,
+        bool allowInitialRequests, DateTime? expectedSourceTime, CancellationToken ct)
+    {
         IReadOnlyList<ReceiverInstrument> instruments =
             await _instrumentReader.GetEnabledForDataKindAsync(dataKind, ct);
-
         if (dataKind == "futoi")
             instruments = await ResolveFutoiSubjectsAsync(instruments, ct);
 
+        _desiredInstruments.Clear();
+        for (int i = 0; i < instruments.Count; i++)
+            _desiredInstruments.Add(new InstrumentKey(instruments[i].Secid, instruments[i].Market));
+        _removedAttempts.Clear();
+        foreach (InstrumentKey key in attempts.Keys)
+            if (!_desiredInstruments.Contains(key))
+                _removedAttempts.Add(key);
+        foreach (InstrumentKey key in _removedAttempts)
+        {
+            if (dataKind == "hi2")
+            {
+                (int count, DateTime due, bool _) = attempts[key];
+                attempts[key] = (count, due, true); // Дневной счётчик живёт до смены даты.
+            }
+            else
+                attempts.Remove(key);
+        }
+
         for (int i = 0; i < instruments.Count; i++)
         {
+            ct.ThrowIfCancellationRequested();
             ReceiverInstrument instrument = instruments[i];
             MoexSeriesSpec? spec = MoexSeriesRegistry.FindSpec(dataKind, instrument.Market);
             if (spec is null)
                 continue;
+            InstrumentKey key = new(instrument.Secid, instrument.Market);
+            bool hasAttempt = attempts.TryGetValue(key, out (int Attempts, DateTime NextAttemptAt, bool Complete) attempt);
+            if ((!hasAttempt && !allowInitialRequests)
+                || (hasAttempt && (attempt.Complete || attempt.NextAttemptAt > MoexTime.Now)))
+                continue;
 
+            bool complete = true; // Ошибка не означает отсутствие ожидаемой публикации.
             try
             {
-                await ProcessInstrumentAsync(
+                complete = await ProcessInstrumentAsync(
                     spec, instrument.Secid, instrument.Market, today,
-                    skipIfWrittenToday: false, kind.Options, ct);
+                    skipIfWrittenToday: dataKind == "hi2", options, expectedSourceTime, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -180,50 +283,9 @@ public sealed class AlgopackCurrentDayService : BackgroundService
                 AlgopackCurrentDayLogMessages.InstrumentFailed(
                     _logger, ex, dataKind, instrument.Secid, instrument.Market);
             }
-        }
-    }
-
-    private async Task RunHi2Async(DateOnly today, CancellationToken ct)
-    {
-        DateTime moscowNow = MoexTime.Now;
-        if (TimeOnly.FromDateTime(moscowNow) < _hi2DailyTime)
-            return;
-
-        IReadOnlyList<ReceiverInstrument> instruments =
-            await _instrumentReader.GetEnabledForDataKindAsync("hi2", ct);
-
-        for (int i = 0; i < instruments.Count; i++)
-        {
-            ReceiverInstrument instrument = instruments[i];
-            MoexSeriesSpec? spec = MoexSeriesRegistry.FindSpec("hi2", instrument.Market);
-            if (spec is null)
-                continue;
-
-            Hi2InstrumentKey key = new(instrument.Secid, instrument.Market);
-            long attemptTimestamp = Stopwatch.GetTimestamp();
-            if (_hi2LastAttempts.TryGetValue(key, out long lastAttempt)
-                && Stopwatch.GetElapsedTime(lastAttempt, attemptTimestamp) < _hi2RetryInterval)
-            {
-                continue;
-            }
-
-            _hi2LastAttempts[key] = attemptTimestamp;
-
-            try
-            {
-                await ProcessInstrumentAsync(
-                    spec, instrument.Secid, instrument.Market, today,
-                    skipIfWrittenToday: true, _hi2Options, ct);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                AlgopackCurrentDayLogMessages.InstrumentFailed(
-                    _logger, ex, "hi2", instrument.Secid, instrument.Market);
-            }
+            int count = attempt.Attempts + 1;
+            attempts[key] = (count, MoexTime.Now + options.DataRetryInterval,
+                complete || count > options.DataRetryCount);
         }
     }
 
@@ -258,13 +320,14 @@ public sealed class AlgopackCurrentDayService : BackgroundService
         return subjects;
     }
 
-    private async Task ProcessInstrumentAsync(
+    private async Task<bool> ProcessInstrumentAsync(
         MoexSeriesSpec spec,
         string secid,
         string market,
         DateOnly today,
         bool skipIfWrittenToday,
         MoexRealtimeSeriesOptions options,
+        DateTime? expectedSourceTime,
         CancellationToken ct)
     {
         string boardId = MoexSeriesRegistry.GetBoardId(market);
@@ -276,8 +339,10 @@ public sealed class AlgopackCurrentDayService : BackgroundService
             && lastSourceTime is DateTime completedTime
             && DateOnly.FromDateTime(completedTime) == today)
         {
-            return;
+            return true;
         }
+        if (expectedSourceTime is DateTime expected && lastSourceTime >= expected)
+            return true;
 
         string telemetryDataKind = MoexDataKinds.FromTaskDataKind(spec.DataKind);
         MoexOperationTags operationTags = new(
@@ -306,6 +371,7 @@ public sealed class AlgopackCurrentDayService : BackgroundService
         pollActivity?.SetTag(MoexTelemetryAttributes.Market, market);
         pollActivity?.SetTag(MoexTelemetryAttributes.Secid, secid);
 
+        DateTime? confirmedSourceTime;
         try
         {
             if (spec.DataKind == "tradestats" && market == MoexMarkets.Stock)
@@ -317,7 +383,7 @@ public sealed class AlgopackCurrentDayService : BackgroundService
                 ProtobufBatchWriter<CandleRow> candleWriter = new(
                     _executor, MoexSeriesRegistry.TradeStatsCandleTable, CandleRow.InsertColumns,
                     candleInsertContext);
-                await ProcessSeriesInstrumentAsync(
+                confirmedSourceTime = await ProcessSeriesInstrumentAsync(
                     spec,
                     method,
                     query,
@@ -340,7 +406,7 @@ public sealed class AlgopackCurrentDayService : BackgroundService
                 ProtobufBatchWriter<CandleRow> candleWriter = new(
                     _executor, MoexSeriesRegistry.TradeStatsCandleTable, CandleRow.InsertColumns,
                     candleInsertContext);
-                await ProcessSeriesInstrumentAsync(
+                confirmedSourceTime = await ProcessSeriesInstrumentAsync(
                     spec,
                     method,
                     query,
@@ -357,35 +423,35 @@ public sealed class AlgopackCurrentDayService : BackgroundService
             else
             {
                 if (spec.DataKind == "obstats" && market == MoexMarkets.Stock)
-                    await ProcessSeriesInstrumentAsync<ObStatsStockRow>(spec, method, query, pagination,
+                    confirmedSourceTime = await ProcessSeriesInstrumentAsync<ObStatsStockRow>(spec, method, query, pagination,
                         secid, market, boardId, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
                         candleWriter: null, operationTags, options.InstrumentFetchTimeout, ct);
                 else if (spec.DataKind == "obstats" && market == MoexMarkets.Futures)
-                    await ProcessSeriesInstrumentAsync<ObStatsFuturesRow>(spec, method, query, pagination,
+                    confirmedSourceTime = await ProcessSeriesInstrumentAsync<ObStatsFuturesRow>(spec, method, query, pagination,
                         secid, market, boardId, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
                         candleWriter: null, operationTags, options.InstrumentFetchTimeout, ct);
                 else if (spec.DataKind == "orderstats" && market == MoexMarkets.Stock)
-                    await ProcessSeriesInstrumentAsync<OrderStatsStockRow>(spec, method, query, pagination,
+                    confirmedSourceTime = await ProcessSeriesInstrumentAsync<OrderStatsStockRow>(spec, method, query, pagination,
                         secid, market, boardId, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
                         candleWriter: null, operationTags, options.InstrumentFetchTimeout, ct);
                 else if (spec.DataKind == "futoi" && market == MoexMarkets.Futures)
-                    await ProcessSeriesInstrumentAsync<FutoiRow>(spec, method, query, pagination,
+                    confirmedSourceTime = await ProcessSeriesInstrumentAsync<FutoiRow>(spec, method, query, pagination,
                         secid, market, boardId, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
                         candleWriter: null, operationTags, options.InstrumentFetchTimeout, ct);
                 else if (spec.DataKind == "hi2" && market == MoexMarkets.Stock)
-                    await ProcessSeriesInstrumentAsync<Hi2StockRow>(spec, method, query, pagination,
+                    confirmedSourceTime = await ProcessSeriesInstrumentAsync<Hi2StockRow>(spec, method, query, pagination,
                         secid, market, boardId, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
                         candleWriter: null, operationTags, options.InstrumentFetchTimeout, ct);
                 else if (spec.DataKind == "hi2" && market == MoexMarkets.Futures)
-                    await ProcessSeriesInstrumentAsync<Hi2FuturesRow>(spec, method, query, pagination,
+                    confirmedSourceTime = await ProcessSeriesInstrumentAsync<Hi2FuturesRow>(spec, method, query, pagination,
                         secid, market, boardId, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
                         candleWriter: null, operationTags, options.InstrumentFetchTimeout, ct);
                 else if (spec.DataKind == "mega_alerts" && market == MoexMarkets.Stock)
-                    await ProcessSeriesInstrumentAsync<MegaAlertsStockRow>(spec, method, query, pagination,
+                    confirmedSourceTime = await ProcessSeriesInstrumentAsync<MegaAlertsStockRow>(spec, method, query, pagination,
                         secid, market, boardId, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
                         candleWriter: null, operationTags, options.InstrumentFetchTimeout, ct);
                 else if (spec.DataKind == "mega_alerts" && market == MoexMarkets.Futures)
-                    await ProcessSeriesInstrumentAsync<MegaAlertsFuturesRow>(spec, method, query, pagination,
+                    confirmedSourceTime = await ProcessSeriesInstrumentAsync<MegaAlertsFuturesRow>(spec, method, query, pagination,
                         secid, market, boardId, lastSourceTime, new(_executor, spec.Table, spec.Columns, insertContext),
                         candleWriter: null, operationTags, options.InstrumentFetchTimeout, ct);
                 else
@@ -395,6 +461,9 @@ public sealed class AlgopackCurrentDayService : BackgroundService
 
             MoexMetrics.RecordRealtimePoll(in operationTags, MoexOutcomes.Success);
             pollActivity?.SetStatus(ActivityStatusCode.Ok);
+            return confirmedSourceTime is DateTime time
+                && (expectedSourceTime is DateTime expectedTime ? time >= expectedTime
+                    : spec.DataKind != "hi2" || DateOnly.FromDateTime(time) == today);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -410,7 +479,7 @@ public sealed class AlgopackCurrentDayService : BackgroundService
         }
     }
 
-    private async Task ProcessSeriesInstrumentAsync<
+    private async Task<DateTime?> ProcessSeriesInstrumentAsync<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TRow>(
         MoexSeriesSpec spec, string method, IReadOnlyDictionary<string, string> query,
         PaginationKind pagination, string secid, string market, string boardId,
@@ -491,6 +560,7 @@ public sealed class AlgopackCurrentDayService : BackgroundService
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(fetchFailure).Throw();
         if (state.SignificantSkippedRows > 0 || state.ReadErrorCount > 0)
             throw new InvalidOperationException("Данные ALGOPACK обработаны частично.");
+        return state.MaxAcceptedSourceTime;
     }
 
     private sealed class PeriodicKind
@@ -504,11 +574,12 @@ public sealed class AlgopackCurrentDayService : BackgroundService
         public string DataKind { get; }
         public MoexRealtimeSeriesOptions Options { get; }
         public TimeSpan Interval => Options.UpdateInterval!.Value;
-        public bool HasAttempted { get; set; }
-        public long LastAttemptTimestamp { get; set; }
+        public DateTime NextPollAt { get; set; }
+        public DateTime? ExpectedSourceTime { get; set; }
+        public Dictionary<InstrumentKey, (int Attempts, DateTime NextAttemptAt, bool Complete)> Attempts { get; } = new();
     }
 
-    private readonly record struct Hi2InstrumentKey(string Secid, string Market);
+    private readonly record struct InstrumentKey(string Secid, string Market);
 
 }
 

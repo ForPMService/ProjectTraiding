@@ -48,11 +48,11 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
             MoexRealtimeSeriesOptions options,
             int stalePollIntervals,
             int batchSize)
-            : base(scopeFactory, options.UpdateInterval!.Value)
+            : base(scopeFactory, options)
         {
             _logger = logger;
             _instrumentFetchTimeout = options.InstrumentFetchTimeout;
-            _stalePollThreshold = options.UpdateInterval.Value * stalePollIntervals;
+            _stalePollThreshold = options.UpdateInterval!.Value * stalePollIntervals;
             _batchSize = batchSize > 0
                 ? batchSize
                 : throw new ArgumentOutOfRangeException(nameof(batchSize));

@@ -1,3 +1,4 @@
+using ProjectTraiding.Moex.HttpNew.Options;
 using Microsoft.Extensions.Hosting;
 using ProjectTraiding.Moex.Infrastructure.Telemetry;
 using ProjectTraiding.Moex.StorageBase.Postgres;
@@ -22,6 +23,7 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
     {
 
         private readonly TimeSpan _pollInterval;
+        private readonly TimeSpan _requestDelay;
         private readonly IServiceScopeFactory _scopeFactory;
         private bool _initialized;
 
@@ -40,10 +42,11 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
         protected readonly Dictionary<string, TState> States =
             new Dictionary<string, TState>();
 
-        protected RealtimeReceiverServiceBase(IServiceScopeFactory scopeFactory, TimeSpan pollInterval)
+        protected RealtimeReceiverServiceBase(IServiceScopeFactory scopeFactory, MoexRealtimeSeriesOptions options)
         {
             _scopeFactory = scopeFactory;
-            _pollInterval = pollInterval;
+            _pollInterval = options.UpdateInterval!.Value;
+            _requestDelay = options.RequestDelay;
         }
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -52,6 +55,10 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
 
             try
             {
+                // У быстрых рядов нет ожидаемой дискретной публикации. Пауза смещает
+                // только первый опрос и не прибавляется к каждому периоду или инструменту.
+                if (_requestDelay > TimeSpan.Zero)
+                    await Task.Delay(_requestDelay, stoppingToken);
                 // Собственного отрезка трассы у оборота нет намеренно. Он не отвечал ни
                 // на один вопрос оператора: свежесть приёма показывают метрики возраста
                 // опроса и данных, предметные действия — вложенные отрезки опроса
@@ -88,6 +95,9 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                         break;
                     }
                 }
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
             }
             finally
             {
