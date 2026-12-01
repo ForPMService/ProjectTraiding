@@ -113,7 +113,6 @@ public sealed class SpecLoadHandler
             _executor, spec.Table, spec.Columns,
             new StorageInsertContext(tags.DataKind, tags.Market, MoexFlows.History));
         MoexReadState state = new(_logger, tags, task.Secid);
-        long insertedRows = 0;
         bool writeFailed = false;
         string? normalizedBoardId = task.Boardid is null
             ? null
@@ -133,7 +132,7 @@ public sealed class SpecLoadHandler
                     UpdateLastParsedPageDate(state, state.PagePhysicalRows > 0);
                     if (writer.RowCount >= _batchSize)
                     {
-                        try { insertedRows += await writer.FlushAsync(ct); }
+                        try { _ = await writer.FlushAsync(ct); }
                         catch { writeFailed = true; throw; }
                     }
                 }
@@ -158,7 +157,7 @@ public sealed class SpecLoadHandler
                     state.RecordReadFailure(from, till, ex.Message);
                     if (writer.RowCount > 0)
                     {
-                        try { insertedRows += await writer.FlushAsync(cancellationToken); }
+                        try { _ = await writer.FlushAsync(cancellationToken); }
                         catch { writeFailed = true; throw; }
                     }
                 }
@@ -168,7 +167,7 @@ public sealed class SpecLoadHandler
             }
             if (writer.RowCount > 0)
             {
-                try { insertedRows += await writer.FlushAsync(cancellationToken); }
+                try { _ = await writer.FlushAsync(cancellationToken); }
                 catch { writeFailed = true; throw; }
             }
         }
@@ -187,8 +186,9 @@ public sealed class SpecLoadHandler
             LastSummary = CreateSummary(state, writer.TotalInsertedRows);
         }
 
-        ClickHouseWriterLogMessages.RangeWritten(_logger, task.Secid, state.RowsRead, insertedRows);
-        return CreateSummary(state, writer.TotalInsertedRows);
+        ClickHouseWriterLogMessages.RangeWritten(
+            _logger, task.Secid, state.RowsRead, writer.TotalInsertedRows);
+        return LastSummary;
     }
 
     private async Task<RowWriteSummary> LoadTradeStatsRangeAsync<
@@ -202,7 +202,6 @@ public sealed class SpecLoadHandler
             _executor, MoexSeriesRegistry.TradeStatsCandleTable, CandleRow.InsertColumns,
             new StorageInsertContext(MoexDataKinds.Candles, tags.Market, MoexFlows.History, 5));
         MoexReadState state = new(_logger, tags, task.Secid);
-        long insertedRows = 0;
         bool writeFailed = false;
         string method = MoexRequestBuilder.CreateSeriesMethod(spec, task.Secid);
         try
@@ -221,7 +220,7 @@ public sealed class SpecLoadHandler
                     {
                         try
                         {
-                            insertedRows += await statsWriter.FlushWithAsync(candleWriter, flushStats, flushCandles, ct);
+                            _ = await statsWriter.FlushWithAsync(candleWriter, flushStats, flushCandles, ct);
                         }
                         catch { writeFailed = true; throw; }
                     }
@@ -247,7 +246,7 @@ public sealed class SpecLoadHandler
                     state.RecordReadFailure(from, till, ex.Message);
                     try
                     {
-                        insertedRows += await statsWriter.FlushWithAsync(candleWriter, true, true, cancellationToken);
+                        _ = await statsWriter.FlushWithAsync(candleWriter, true, true, cancellationToken);
                     }
                     catch { writeFailed = true; throw; }
                 }
@@ -257,7 +256,7 @@ public sealed class SpecLoadHandler
 
             try
             {
-                insertedRows += await statsWriter.FlushWithAsync(candleWriter, true, true, cancellationToken);
+                _ = await statsWriter.FlushWithAsync(candleWriter, true, true, cancellationToken);
             }
             catch { writeFailed = true; throw; }
         }
@@ -280,11 +279,9 @@ public sealed class SpecLoadHandler
                 candleWriter.TotalInsertedRows);
         }
 
-        ClickHouseWriterLogMessages.RangeWritten(_logger, task.Secid, state.RowsRead, insertedRows);
-        return CreateSummary(
-            state,
-            statsWriter.TotalInsertedRows + candleWriter.TotalInsertedRows,
-            candleWriter.TotalInsertedRows);
+        ClickHouseWriterLogMessages.RangeWritten(
+            _logger, task.Secid, state.RowsRead, statsWriter.TotalInsertedRows);
+        return LastSummary;
     }
 
     private async Task<RowWriteSummary> LoadHistoricalSeriesRangeAsync<
@@ -308,7 +305,6 @@ public sealed class SpecLoadHandler
 
         ProtobufBatchWriter<TRow> writer = new(_executor, spec.Table, spec.Columns, insertContext);
         MoexReadState state = new(_logger, tags, task.Secid);
-        long insertedRows = 0;
         bool writeFailed = false;
         string method = MoexRequestBuilder.CreateSeriesMethod(spec, task.Secid);
         try
@@ -323,7 +319,7 @@ public sealed class SpecLoadHandler
                     UpdateLastParsedPageDate(state, state.PageAcceptedRows + state.PageSkippedRows > 0);
                     if (writer.RowCount >= _batchSize)
                     {
-                        try { insertedRows += await writer.FlushAsync(ct); }
+                        try { _ = await writer.FlushAsync(ct); }
                         catch { writeFailed = true; throw; }
                     }
                 }
@@ -348,7 +344,7 @@ public sealed class SpecLoadHandler
                     state.RecordReadFailure(from, till, ex.Message);
                     if (writer.RowCount > 0)
                     {
-                        try { insertedRows += await writer.FlushAsync(cancellationToken); }
+                        try { _ = await writer.FlushAsync(cancellationToken); }
                         catch { writeFailed = true; throw; }
                     }
                 }
@@ -358,7 +354,7 @@ public sealed class SpecLoadHandler
 
             if (writer.RowCount > 0)
             {
-                try { insertedRows += await writer.FlushAsync(cancellationToken); }
+                try { _ = await writer.FlushAsync(cancellationToken); }
                 catch { writeFailed = true; throw; }
             }
         }
@@ -377,8 +373,9 @@ public sealed class SpecLoadHandler
             LastSummary = CreateSummary(state, writer.TotalInsertedRows);
         }
 
-        ClickHouseWriterLogMessages.RangeWritten(_logger, task.Secid, state.RowsRead, insertedRows);
-        return CreateSummary(state, writer.TotalInsertedRows);
+        ClickHouseWriterLogMessages.RangeWritten(
+            _logger, task.Secid, state.RowsRead, writer.TotalInsertedRows);
+        return LastSummary;
     }
 
     private async Task FlushPartialBeforeRethrowAsync<

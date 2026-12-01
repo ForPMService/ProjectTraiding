@@ -197,6 +197,8 @@
         {
           "expr": "sum by (exported_instance) (dotnet_gc_last_collection_heap_size_bytes{exported_job=\"ProjectTraiding.Api\"}) and on (exported_instance) (time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\"} < 30)",
           "legendFormat": "{{ exported_instance }}",
+          "instant": true,
+          "range": false,
           "refId": "A"
         }
       ],
@@ -248,6 +250,8 @@
         {
           "expr": "dotnet_thread_pool_thread_count{exported_job=\"ProjectTraiding.Api\"} and on (exported_instance) (time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\"} < 30)",
           "legendFormat": "{{ exported_instance }}",
+          "instant": true,
+          "range": false,
           "refId": "A"
         }
       ],
@@ -282,6 +286,8 @@
         {
           "expr": "dotnet_thread_pool_queue_length{exported_job=\"ProjectTraiding.Api\"} and on (exported_instance) (time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\"} < 30)",
           "legendFormat": "{{ exported_instance }}",
+          "instant": true,
+          "range": false,
           "refId": "A"
         }
       ],
@@ -463,6 +469,8 @@
         {
           "expr": "time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\"}",
           "legendFormat": "{{ exported_instance }}",
+          "instant": true,
+          "range": false,
           "refId": "A"
         }
       ],
