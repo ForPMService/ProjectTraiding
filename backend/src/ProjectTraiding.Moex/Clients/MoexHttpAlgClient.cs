@@ -1,14 +1,8 @@
-using ProjectTraiding.Moex.Contracts.Dto.Iss;
-using ProjectTraiding.Moex.DataFormats;
 using ProjectTraiding.Moex.Infrastructure.Buffers;
 using ProjectTraiding.Moex.Options;
-using ProjectTraiding.Moex.Parsing;
-using ProjectTraiding.Moex.Parsing.Errors;
 using ProjectTraiding.Moex.Infrastructure.Telemetry;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using System.Diagnostics;
-using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace ProjectTraiding.Moex.Clients
@@ -55,73 +49,5 @@ namespace ProjectTraiding.Moex.Clients
             return Encoding.UTF8.GetString(rentedArr.Span);
         }
 
-        // <summary>
-        /// Карточки всех фьючерсов RFUD — паспортный блок securities.
-        ///
-        /// Источник: /engines/futures/markets/forts/boards/RFUD/securities.json
-        /// Режим: APIM (платный, Bearer).
-        /// Парсер: ParsingInstrumentCardUtf8.ParseFuturesCards (один проход: securities).
-        /// Источник продолжает отдавать блок marketdata, он не разбирается:
-        /// ценовые поля — данные реального времени и в PostgreSQL не хранятся.
-        /// </summary>
-        public async Task<List<FuturesInstrumentCardDTO>> GetFuturesInstrumentCards(
-            CancellationToken cancellationToken = default)
-        {
-            MoexOperationTags operationTags = new MoexOperationTags(
-                MoexLogSources.Algopack,
-                MoexOperations.ReferenceInstrumentsFetch,
-                MoexDataKinds.Instruments,
-                MoexMarkets.Futures,
-                MoexFlows.History);
-
-            long operationStart = Stopwatch.GetTimestamp();
-            try
-            {
-                const string endpoint =
-                    "/engines/futures/markets/forts/boards/RFUD/securities.json";
-                Dictionary<string, string> queryParams = new()
-                {
-                    ["iss.meta"] = "off",
-                    ["securities.columns"] = MoexColumnSets.SecuritiesFuturesColumnsParam,
-                };
- 
-                using var response = await SendRequestAsync(
-                    endpoint,
-                    queryParams,
-                    cancellationToken: cancellationToken,
-                    flow: operationTags.Flow);
-                using var rentedArr = await RentedBuffer.RentFromResponseAsync(
-                    response, _options.BodyReadTimeout, endpoint, cancellationToken);
-                List<FuturesInstrumentCardDTO> result = ParsingInstrumentCardUtf8.ParseFuturesCards(rentedArr.Span);
-                MoexMetrics.RecordOperationSuccess(
-                    in operationTags, Stopwatch.GetElapsedTime(operationStart).TotalSeconds);
-                return result;
-            }
-            catch (OperationCanceledException)
-            {
-                MoexMetrics.RecordOperationCancelled(
-                    in operationTags, Stopwatch.GetElapsedTime(operationStart).TotalSeconds);
-                throw;
-            }
-            catch (Exception ex)
-            {
-                MoexMetrics.RecordOperationError(
-                    in operationTags, ex, Stopwatch.GetElapsedTime(operationStart).TotalSeconds);
-                throw;
-            }
-        }
-        // ═══════════════════════════════════════════════════════════
-        // Инфраструктура
-        // ═══════════════════════════════════════════════════════════
-
-        /// <summary>Отправляет запрос через общий транспорт клиента.</summary>
-        internal Task<HttpResponseMessage> SendRequestAsync(
-            string method,
-            Dictionary<string, string>? queryParams = null,
-            CancellationToken cancellationToken = default,
-            string flow = MoexFlows.History)
-        {
-            return _transport.SendAsync(method, queryParams, cancellationToken, flow);
-        }
     }
 }
