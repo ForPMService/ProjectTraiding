@@ -27,6 +27,7 @@
     {
       "type": "timeseries",
       "title": "Страниц получено / сек по виду и рынку",
+      "description": "Учитываются успешно разобранные страницы исторической пагинации, а не все HTTP-запросы.",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 1 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
@@ -56,8 +57,8 @@
     },
     {
       "type": "stat",
-      "title": "Получено против записано за период",
-      "description": "Для исторической загрузки сравниваются полученные строки и строки, подтверждённые только успешными вставками.",
+      "title": "Получено, записано и отклонено за период",
+      "description": "Получено — физические строки ответа после завершённого разбора; записано — строки, переданные в успешно завершённую операцию записи; отклонено — строки, отвергнутые парсером. Значения приведены за выбранный период и могут различаться из-за отбора, обновлений, холодного старта или получения производных записей. Расхождение само по себе не доказывает потерю данных. Отсутствие ряда означает отсутствие метрики в выбранном интервале, а не доказанный ноль.",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 9 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
@@ -70,6 +71,11 @@
           "expr": "sum by (data_kind, market) (increase(storage_insert_rows_total{flow=\"history\",outcome=\"success\"}[$__range]))",
           "legendFormat": "записано · {{ data_kind }} · {{ market }}",
           "refId": "B"
+        },
+        {
+          "expr": "sum by (data_kind, market) (increase(moex_rows_skipped_total{flow=\"history\"}[$__range]))",
+          "legendFormat": "отклонено · {{ data_kind }} · {{ market }}",
+          "refId": "C"
         }
       ],
       "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "min": 0 }, "overrides": [] },
@@ -219,7 +225,7 @@
     {
       "type": "stat",
       "title": "Возраст последнего успешного опроса",
-      "description": "Показывает работу приёмника: время с последнего успешного опроса. Пустой успешный ответ обновляет этот возраст, но не обновляет возраст последних данных.",
+      "description": "Относится к приёмникам candles, trades и orderbook. Показывается время от наиболее свежего успешного опроса в текущем разрезе data_kind/market, а не худшее отставание всех инструментов. Пустой успешный ответ обновляет этот возраст, но не обновляет возраст последних данных.",
       "gridPos": { "h": 6, "w": 12, "x": 0, "y": 50 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
@@ -235,7 +241,7 @@
     {
       "type": "stat",
       "title": "Возраст последних данных",
-      "description": "Показывает свежесть рыночных данных: время с последнего подтверждённого значения. Пустой успешный ответ обновляет возраст опроса, но не обновляет этот возраст.",
+      "description": "Относится к приёмникам candles, trades и orderbook. Показывается время от наиболее свежего подтверждённого значения в текущем разрезе data_kind/market, а не худшее отставание всех инструментов. Пустой успешный ответ обновляет возраст опроса, но не обновляет этот возраст.",
       "gridPos": { "h": 6, "w": 12, "x": 12, "y": 50 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
@@ -251,6 +257,7 @@
     {
       "type": "stat",
       "title": "Отставших инструментов",
+      "description": "Число инструментов без недавнего успешного опроса у приёмников candles, trades и orderbook.",
       "gridPos": { "h": 6, "w": 12, "x": 0, "y": 56 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
@@ -266,6 +273,7 @@
     {
       "type": "stat",
       "title": "Активных инструментов",
+      "description": "Число активных инструментов у приёмников candles, trades и orderbook.",
       "gridPos": { "h": 6, "w": 12, "x": 12, "y": 56 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
@@ -280,8 +288,8 @@
     },
     {
       "type": "stat",
-      "title": "Получено против записано за период",
-      "description": "В текущем приёме записанное меньше полученного по построению: окно текущих свечей отбирается, а страница холодного старта не записывается вовсе. Расхождение не означает потери и не является основанием для тревоги.",
+      "title": "Получено, записано и отклонено за период",
+      "description": "Получено — физические строки ответа после завершённого разбора; записано — строки, переданные в успешно завершённую операцию записи; отклонено — строки, отвергнутые парсером. Значения приведены за выбранный период и могут различаться из-за отбора, обновлений, холодного старта или получения производных записей. Расхождение само по себе не доказывает потерю данных. Отсутствие ряда означает отсутствие метрики в выбранном интервале, а не доказанный ноль.",
       "gridPos": { "h": 8, "w": 24, "x": 0, "y": 62 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
@@ -294,6 +302,11 @@
           "expr": "sum by (data_kind, market) (increase(storage_insert_rows_total{flow=\"realtime\",outcome=\"success\"}[$__range]))",
           "legendFormat": "записано · {{ data_kind }} · {{ market }}",
           "refId": "B"
+        },
+        {
+          "expr": "sum by (data_kind, market) (increase(moex_rows_skipped_total{flow=\"realtime\"}[$__range]))",
+          "legendFormat": "отклонено · {{ data_kind }} · {{ market }}",
+          "refId": "C"
         }
       ],
       "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "min": 0 }, "overrides": [] },
@@ -391,7 +404,7 @@
       "datasource": { "type": "loki", "uid": "loki" },
       "targets": [
         {
-          "expr": "{service_name=\"ProjectTraiding.Api\"} |~ \"paging stopped|daily load completed\"",
+          "expr": "{service_name=\"ProjectTraiding.Api\"} |~ \"paging stopped|Load task completed\"",
           "refId": "A"
         }
       ],
