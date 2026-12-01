@@ -4,7 +4,7 @@ using System.Runtime.ExceptionServices;
 using ProjectTraiding.Moex.Clients;
 using ProjectTraiding.Moex.Infrastructure;
 using ProjectTraiding.Moex.Infrastructure.Telemetry;
-using ProjectTraiding.Moex.HttpNew.Requests;
+using ProjectTraiding.Moex.Requests;
 using ProjectTraiding.Moex.Series;
 using ProjectTraiding.Moex.StorageBase.ClickHouse;
 using ProjectTraiding.Moex.StorageBase.Postgres;

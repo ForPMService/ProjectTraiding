@@ -1,4 +1,4 @@
-namespace ProjectTraiding.Moex.HttpNew.Options;
+namespace ProjectTraiding.Moex.Options;
 
 /// <summary>
 /// Общие ограничения фактических HTTP-попыток и очереди для всех профилей из Moex:Http:Limits.

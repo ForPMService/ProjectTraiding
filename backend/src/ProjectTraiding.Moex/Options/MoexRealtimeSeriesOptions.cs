@@ -1,4 +1,4 @@
-namespace ProjectTraiding.Moex.HttpNew.Options;
+namespace ProjectTraiding.Moex.Options;
 
 /// <summary>
 /// Настройки получения текущего дня из Moex:Realtime:Defaults с переопределениями в Moex:Realtime:Series:&lt;имя серии&gt;.

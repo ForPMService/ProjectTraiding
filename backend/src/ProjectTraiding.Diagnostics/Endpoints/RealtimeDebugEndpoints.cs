@@ -1,4 +1,4 @@
-using ProjectTraiding.Moex.HttpNew.Clients;
+using ProjectTraiding.Moex.Clients;
 using Microsoft.AspNetCore.Mvc;
 
 namespace ProjectTraiding.Diagnostics.Endpoints

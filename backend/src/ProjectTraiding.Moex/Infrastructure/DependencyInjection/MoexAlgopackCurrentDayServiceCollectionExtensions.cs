@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
-using ProjectTraiding.Moex.HttpNew.Options;
+using ProjectTraiding.Moex.Options;
 using ProjectTraiding.Moex.Realtime.CurrentDay;
 using ProjectTraiding.Moex.Series;
 using ProjectTraiding.Moex.StorageBase.ClickHouse;

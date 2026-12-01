@@ -3,9 +3,8 @@ using Microsoft.Extensions.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Polly.Timeout;
-using ProjectTraiding.Moex.Clients;
 using ProjectTraiding.Moex.Clients.Errors;
-using ProjectTraiding.Moex.HttpNew.Options;
+using ProjectTraiding.Moex.Options;
 using ProjectTraiding.Moex.Infrastructure.Buffers;
 using System;
 using System.Collections.Generic;
@@ -15,7 +14,7 @@ using System.Net.Http.Headers;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace ProjectTraiding.Moex.HttpNew.Clients;
+namespace ProjectTraiding.Moex.Clients;
 
 /// <summary>
 /// Выполняет именованные запросы MOEX и передаёт вызывающему коду единственный

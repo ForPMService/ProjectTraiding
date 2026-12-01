@@ -1,4 +1,4 @@
-using ProjectTraiding.Moex.HttpNew.Options;
+using ProjectTraiding.Moex.Options;
 using Microsoft.Extensions.Hosting;
 using ProjectTraiding.Moex.Infrastructure.Telemetry;
 using ProjectTraiding.Moex.StorageBase.Postgres;

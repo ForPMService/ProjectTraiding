@@ -1,15 +1,14 @@
 using Microsoft.Extensions.Options;
 
-namespace ProjectTraiding.Moex.HttpNew.Options;
+namespace ProjectTraiding.Moex.Options;
 
 public static class MoexOptionsRegistration
 {
     /// <summary>
-    /// Регистрирует настройки нового HTTP-контура без подключения его рабочих сервисов.
-    /// Значения действуют до перезапуска приложения; после подключения регистрации
-    /// обязательные настройки и их согласованность проверяются при запуске.
+    /// Регистрирует настройки действующего HTTP-контура MOEX.
+    /// Обязательные настройки и их согласованность проверяются при запуске.
     /// </summary>
-    public static IServiceCollection AddMoexHttpNewOptions(
+    public static IServiceCollection AddMoexOptions(
         this IServiceCollection services,
         IConfiguration configuration)
     {

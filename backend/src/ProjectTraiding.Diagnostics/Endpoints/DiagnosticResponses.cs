@@ -1,7 +1,7 @@
 using System.Buffers;
 using System.Text;
 using System.Text.Json;
-using ProjectTraiding.Moex.HttpNew.Clients;
+using ProjectTraiding.Moex.Clients;
 using ProjectTraiding.Moex.Infrastructure.Buffers;
 
 namespace ProjectTraiding.Diagnostics.Endpoints

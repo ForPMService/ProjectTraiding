@@ -1,4 +1,3 @@
-using ProjectTraiding.Moex.Clients;
 using ProjectTraiding.Moex.Clients.Errors;
 using ProjectTraiding.Moex.Infrastructure.Telemetry;
 using System;
@@ -7,7 +6,7 @@ using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace ProjectTraiding.Moex.HttpNew.Clients;
+namespace ProjectTraiding.Moex.Clients;
 
 /// <summary>
 /// Берёт один жетон общего приоритетного диспетчера перед каждой допущенной HTTP-попыткой.

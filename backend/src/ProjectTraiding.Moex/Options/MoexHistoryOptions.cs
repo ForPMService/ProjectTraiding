@@ -1,4 +1,4 @@
-namespace ProjectTraiding.Moex.HttpNew.Options;
+namespace ProjectTraiding.Moex.Options;
 
 /// <summary>
 /// Параметры организации исторических загрузчиков из Moex:History.

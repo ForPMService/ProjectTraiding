@@ -10,7 +10,7 @@ using ProjectTraiding.Diagnostics.DependencyInjection;
 using ProjectTraiding.Management.Contracts;
 using ProjectTraiding.Management.Contracts.Dto;
 using ProjectTraiding.Management.DependencyInjection;
-using ProjectTraiding.Moex.HttpNew.Clients;
+using ProjectTraiding.Moex.Clients;
 using ProjectTraiding.Moex.Infrastructure.DependencyInjection;
 using ProjectTraiding.Moex.Infrastructure.Telemetry;
 using ProjectTraiding.Moex.StorageBase.Postgres;
@@ -26,7 +26,7 @@ builder.AddProjectTraidingObservability(
     meters: [MoexTelemetry.MeterName],
     droppedActivityNamePrefixes: [MoexTelemetry.RealtimeActivityNamePrefix]);
 
-builder.Services.AddMoexHttpNewClients(builder.Configuration);
+builder.Services.AddMoexHttpClients(builder.Configuration);
 builder.Services.AddClickHouse(builder.Configuration);
 builder.Services.AddPostgre(builder.Configuration);
 builder.Services.AddCustomFeatures();

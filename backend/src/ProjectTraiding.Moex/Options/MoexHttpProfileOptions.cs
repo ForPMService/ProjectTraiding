@@ -1,4 +1,4 @@
-namespace ProjectTraiding.Moex.HttpNew.Options;
+namespace ProjectTraiding.Moex.Options;
 
 /// <summary>
 /// Параметры сетевого конвейера профиля из Moex:Http:Defaults с индивидуальными переопределениями в Moex:Http:&lt;имя профиля&gt;.

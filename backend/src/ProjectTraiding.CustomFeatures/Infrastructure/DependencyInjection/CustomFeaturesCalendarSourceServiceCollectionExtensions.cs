@@ -4,7 +4,6 @@ using Polly.Timeout;
 using ProjectTraiding.CustomFeatures.Clients;
 using ProjectTraiding.CustomFeatures.Options;
 using ProjectTraiding.Moex.Clients;
-using ProjectTraiding.Moex.HttpNew.Clients;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Security;

@@ -1,7 +1,6 @@
-using ProjectTraiding.Moex.Clients;
 using ProjectTraiding.Moex.Infrastructure.Telemetry;
 
-namespace ProjectTraiding.Moex.HttpNew.Clients;
+namespace ProjectTraiding.Moex.Clients;
 
 /// <summary>
 /// Имена независимых подключений фабрики. Имена Options остаются отдельными значениями.

@@ -6,7 +6,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Globalization;
 
-namespace ProjectTraiding.Moex.HttpNew.Requests;
+namespace ProjectTraiding.Moex.Requests;
 
 /// <summary>
 /// Формирует относительные методы MOEX и принадлежащие конкретным сценариям параметры запроса.

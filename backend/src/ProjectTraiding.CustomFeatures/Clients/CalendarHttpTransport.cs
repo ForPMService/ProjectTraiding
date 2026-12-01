@@ -1,6 +1,6 @@
 using ProjectTraiding.CustomFeatures.Errors;
 using ProjectTraiding.Moex.Clients.Errors;
-using ProjectTraiding.Moex.HttpNew.Clients;
+using ProjectTraiding.Moex.Clients;
 using ProjectTraiding.Moex.Infrastructure.Buffers;
 using System.Net;
 

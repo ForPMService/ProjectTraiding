@@ -1,9 +1,7 @@
-using ProjectTraiding.Moex.Options;
-
-namespace ProjectTraiding.Moex.HttpNew.Options;
+namespace ProjectTraiding.Moex.Options;
 
 /// <summary>
-/// Параметры адресов и сертификатов нового контура из Moex:Http:Endpoints. Ключ APIM берётся из существующего Moex:AlgKey.
+/// Параметры адресов и сертификатов из Moex:Http:Endpoints. Ключ APIM берётся из Moex:AlgKey.
 /// </summary>
 public sealed class MoexHttpEndpointsOptions
 {

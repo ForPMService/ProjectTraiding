@@ -5,10 +5,10 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
-namespace ProjectTraiding.Moex.HttpNew.Clients;
+namespace ProjectTraiding.Moex.Clients;
 
 /// <summary>
-/// Единственный владелец сертификатов нового HTTP-контура. Загруженные сертификаты
+/// Единственный владелец сертификатов HTTP-контура MOEX. Загруженные сертификаты
 /// живут до остановки DI-контейнера; каждая APIM-цепочка получает собственную политику.
 /// </summary>
 internal sealed class MoexCertificateTrust : IDisposable

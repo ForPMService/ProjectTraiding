@@ -1,6 +1,6 @@
 ﻿using Microsoft.Extensions.Options;
 using ProjectTraiding.Moex.Loading;
-using ProjectTraiding.Moex.HttpNew.Options;
+using ProjectTraiding.Moex.Options;
 using ProjectTraiding.Moex.Series;
 using ProjectTraiding.Moex.StorageBase.ClickHouse;
 using ProjectTraiding.Moex.StorageBase.Postgres;

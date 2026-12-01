@@ -2,10 +2,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http.Resilience;
 using Microsoft.Extensions.Options;
 using Polly.Timeout;
-using ProjectTraiding.Moex.Clients;
-using ProjectTraiding.Moex.HttpNew.Options;
-using ProjectTraiding.Moex.Infrastructure.Telemetry;
 using ProjectTraiding.Moex.Options;
+using ProjectTraiding.Moex.Infrastructure.Telemetry;
 using System;
 using System.Net;
 using System.Net.Http;
@@ -14,7 +12,7 @@ using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading.RateLimiting;
 
-namespace ProjectTraiding.Moex.HttpNew.Clients;
+namespace ProjectTraiding.Moex.Clients;
 
 /// <summary>
 /// Регистрирует именованные HTTP-конвейеры и единый бюджет запросов всех клиентов проекта Moex.
@@ -23,17 +21,17 @@ public static class MoexHttpClientRegistration
 {
     /// <summary>
     /// Добавляет четыре именованных клиента, один общий бюджет попыток и один
-    /// приоритетный диспетчер нового контура. Options регистрируются здесь один раз.
+    /// приоритетный диспетчер MOEX. Options регистрируются здесь один раз.
     /// </summary>
-    public static IServiceCollection AddMoexHttpNewClients(
+    public static IServiceCollection AddMoexHttpClients(
         this IServiceCollection services,
         IConfiguration configuration)
     {
         MoexMetrics.EnsureInitialized();
-        services.AddMoexHttpNewOptions(configuration);
+        services.AddMoexOptions(configuration);
 
-        // Единственные bucket и диспетчер принадлежат DI. Сохранённые диагностические
-        // клиенты используют тот же диспетчер без отдельного бюджета или алиаса.
+        // Единственные bucket и диспетчер принадлежат DI. Диагностические запросы
+        // используют тот же диспетчер без отдельного бюджета или алиаса.
         services.AddSingleton<TokenBucketRateLimiter>(
             static sp =>
             {

@@ -1,5 +1,5 @@
 using ProjectTraiding.CustomFeatures.Clients;
-using ProjectTraiding.Moex.HttpNew.Clients;
+using ProjectTraiding.Moex.Clients;
 
 
 namespace ProjectTraiding.Diagnostics.Endpoints

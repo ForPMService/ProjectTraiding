@@ -1,6 +1,5 @@
 using ProjectTraiding.Moex.Clients;
-using ProjectTraiding.Moex.HttpNew.Clients;
-using ProjectTraiding.Moex.HttpNew.Requests;
+using ProjectTraiding.Moex.Requests;
 using ProjectTraiding.Moex.Infrastructure.Buffers;
 using ProjectTraiding.Moex.Infrastructure.Telemetry;
 using ProjectTraiding.Moex.Parsing;

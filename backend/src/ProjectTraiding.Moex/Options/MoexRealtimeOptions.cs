@@ -1,7 +1,7 @@
-namespace ProjectTraiding.Moex.HttpNew.Options;
+namespace ProjectTraiding.Moex.Options;
 
 /// <summary>
-/// Настройки нового контура получения текущего дня из Moex:Realtime:Enabled.
+/// Настройки включаемого контура получения текущего дня из Moex:Realtime:Enabled.
 /// </summary>
 public sealed class MoexRealtimeOptions
 {

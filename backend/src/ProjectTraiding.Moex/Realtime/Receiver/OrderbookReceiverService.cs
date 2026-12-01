@@ -1,8 +1,8 @@
-using ProjectTraiding.Moex.HttpNew.Options;
+using ProjectTraiding.Moex.Options;
 using Microsoft.Extensions.Hosting;
 using ProjectTraiding.Moex.Clients;
 using ProjectTraiding.Moex.Infrastructure;
-using ProjectTraiding.Moex.HttpNew.Requests;
+using ProjectTraiding.Moex.Requests;
 using ProjectTraiding.Moex.DataFormats;
 using ProjectTraiding.Moex.Clients.Errors;
 using ProjectTraiding.Moex.Infrastructure.Telemetry;

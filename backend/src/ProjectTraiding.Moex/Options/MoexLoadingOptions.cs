@@ -1,4 +1,4 @@
-namespace ProjectTraiding.Moex.HttpNew.Options;
+namespace ProjectTraiding.Moex.Options;
 
 /// <summary>
 /// Общие параметры организации загрузки и задач из Moex:Loading.
