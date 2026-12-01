@@ -32,7 +32,9 @@ public sealed class AlgopackCurrentDayService : BackgroundService
     private readonly MoexRealtimeSeriesOptions _hi2Options;
     private readonly PeriodicKind[] _periodicKinds;
     private readonly Dictionary<InstrumentKey, (int Attempts, DateTime NextAttemptAt, bool Complete)> _hi2Attempts = new();
+    private readonly HashSet<InstrumentKey> _hi2ActiveInstruments = new();
     private DateOnly _hi2AttemptDate;
+    private DateTime _hi2SubscriptionsNextCheckAt;
     private readonly HashSet<InstrumentKey> _desiredInstruments = new();
     private readonly List<InstrumentKey> _removedAttempts = new();
 
@@ -153,11 +155,17 @@ public sealed class AlgopackCurrentDayService : BackgroundService
             if (_hi2AttemptDate != today)
             {
                 _hi2Attempts.Clear();
+                _hi2ActiveInstruments.Clear();
                 _hi2AttemptDate = today;
+                _hi2SubscriptionsNextCheckAt = Hi2PublicationPoll(today);
             }
-            if (now >= Hi2PublicationPoll(today))
+            if (now >= Hi2PublicationPoll(today)
+                && (now >= _hi2SubscriptionsNextCheckAt || HasDueHi2Attempt(now)))
+            {
                 await RunDataKindAsync("hi2", today, _hi2Options, _hi2Attempts,
                     allowInitialRequests: true, expectedSourceTime: null, ct);
+                _hi2SubscriptionsNextCheckAt = MoexTime.Now + TurnInterval;
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -166,6 +174,7 @@ public sealed class AlgopackCurrentDayService : BackgroundService
         catch (Exception ex)
         {
             CompleteAttempts(_hi2Attempts);
+            _hi2SubscriptionsNextCheckAt = MoexTime.Now + TurnInterval;
             AlgopackCurrentDayLogMessages.DataKindFailed(_logger, ex, "hi2");
         }
     }
@@ -192,6 +201,15 @@ public sealed class AlgopackCurrentDayService : BackgroundService
         return false;
     }
 
+    private bool HasDueHi2Attempt(DateTime now)
+    {
+        foreach ((InstrumentKey key, (int count, DateTime due, bool complete)) in _hi2Attempts)
+            if (_hi2ActiveInstruments.Contains(key)
+                && !complete && count <= _hi2Options.DataRetryCount && due <= now)
+                return true;
+        return false;
+    }
+
     private TimeSpan GetDelayUntilNextPoll()
     {
         DateTime now = MoexTime.Now;
@@ -207,8 +225,11 @@ public sealed class AlgopackCurrentDayService : BackgroundService
         DateTime hi2Poll = Hi2PublicationPoll(DateOnly.FromDateTime(now));
         if (hi2Poll > now && hi2Poll < next)
             next = hi2Poll;
-        foreach ((int _, DateTime due, bool complete) in _hi2Attempts.Values)
-            if (!complete && due < next)
+        if (_hi2SubscriptionsNextCheckAt > now && _hi2SubscriptionsNextCheckAt < next)
+            next = _hi2SubscriptionsNextCheckAt;
+        foreach ((InstrumentKey key, (int count, DateTime due, bool complete)) in _hi2Attempts)
+            if (_hi2ActiveInstruments.Contains(key)
+                && !complete && count <= _hi2Options.DataRetryCount && due < next)
                 next = due;
         return next > now ? next - now : TimeSpan.Zero;
     }
@@ -237,20 +258,22 @@ public sealed class AlgopackCurrentDayService : BackgroundService
             instruments = await ResolveFutoiSubjectsAsync(instruments, ct);
 
         _desiredInstruments.Clear();
+        if (dataKind == "hi2")
+            _hi2ActiveInstruments.Clear();
         for (int i = 0; i < instruments.Count; i++)
-            _desiredInstruments.Add(new InstrumentKey(instruments[i].Secid, instruments[i].Market));
+        {
+            InstrumentKey key = new(instruments[i].Secid, instruments[i].Market);
+            _desiredInstruments.Add(key);
+            if (dataKind == "hi2")
+                _hi2ActiveInstruments.Add(key);
+        }
         _removedAttempts.Clear();
         foreach (InstrumentKey key in attempts.Keys)
             if (!_desiredInstruments.Contains(key))
                 _removedAttempts.Add(key);
         foreach (InstrumentKey key in _removedAttempts)
         {
-            if (dataKind == "hi2")
-            {
-                (int count, DateTime due, bool _) = attempts[key];
-                attempts[key] = (count, due, true); // Дневной счётчик живёт до смены даты.
-            }
-            else
+            if (dataKind != "hi2")
                 attempts.Remove(key);
         }
 
@@ -267,12 +290,14 @@ public sealed class AlgopackCurrentDayService : BackgroundService
                 || (hasAttempt && (attempt.Complete || attempt.NextAttemptAt > MoexTime.Now)))
                 continue;
 
-            bool complete = true; // Ошибка не означает отсутствие ожидаемой публикации.
+            bool returned = false;
+            bool complete = false;
             try
             {
                 complete = await ProcessInstrumentAsync(
                     spec, instrument.Secid, instrument.Market, today,
                     skipIfWrittenToday: dataKind == "hi2", options, expectedSourceTime, ct);
+                returned = true;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -284,8 +309,14 @@ public sealed class AlgopackCurrentDayService : BackgroundService
                     _logger, ex, dataKind, instrument.Secid, instrument.Market);
             }
             int count = attempt.Attempts + 1;
+            bool attemptsExhausted = returned && !complete && count > options.DataRetryCount;
+            bool finished = !returned || complete || attemptsExhausted;
             attempts[key] = (count, MoexTime.Now + options.DataRetryInterval,
-                complete || count > options.DataRetryCount);
+                finished);
+            if (attemptsExhausted && dataKind != "mega_alerts")
+                AlgopackCurrentDayLogMessages.ExpectedPublicationNotConfirmed(
+                    _logger, dataKind, instrument.Secid, instrument.Market, today, count,
+                    expectedSourceTime);
         }
     }
 
@@ -637,4 +668,18 @@ internal static partial class AlgopackCurrentDayLogMessages
         string market,
         string dataKind,
         TimeSpan timeout);
+
+    [LoggerMessage(
+        EventId = 496,
+        EventName = "MoexAlgopackCurrentDayExpectedPublicationNotConfirmed",
+        Level = LogLevel.Warning,
+        Message = "MOEX ALGOPACK expected data not confirmed after attempts exhausted: dataKind={DataKind}, secid={Secid}, market={Market}, date={Date}, attempts={Attempts}, expectedSourceTime={ExpectedSourceTime}.")]
+    public static partial void ExpectedPublicationNotConfirmed(
+        ILogger logger,
+        string dataKind,
+        string secid,
+        string market,
+        DateOnly date,
+        int attempts,
+        DateTime? expectedSourceTime);
 }
