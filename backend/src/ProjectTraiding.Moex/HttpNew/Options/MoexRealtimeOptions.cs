@@ -6,7 +6,7 @@ namespace ProjectTraiding.Moex.HttpNew.Options;
 public sealed class MoexRealtimeOptions
 {
     /// <summary>
-    /// Общий флаг будущего нового приёмника: false отключает его и не меняет старый контур.
+    /// Общий флаг четырёх фоновых служб приёма текущих данных MOEX.
     /// </summary>
     public bool Enabled { get; set; }
 }

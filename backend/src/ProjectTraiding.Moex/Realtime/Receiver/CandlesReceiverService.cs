@@ -7,7 +7,7 @@ using ProjectTraiding.Moex.Infrastructure;
 using ProjectTraiding.Moex.HttpNew.Requests;
 using ProjectTraiding.Moex.DataFormats;
 using ProjectTraiding.Moex.Clients.Errors;
-using ProjectTraiding.Moex.Options;
+using ProjectTraiding.Moex.HttpNew.Options;
 using ProjectTraiding.Moex.Parsing.Errors;
 using ProjectTraiding.Moex.Series;
 using ProjectTraiding.Moex.StorageBase.ClickHouse;
@@ -45,15 +45,14 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
         public CandlesReceiverService(
             IServiceScopeFactory scopeFactory,
             ILogger<CandlesReceiverService> logger,
-            TimeSpan pollInterval,
-            TimeSpan instrumentFetchTimeout,
-            TimeSpan stalePollThreshold,
+            MoexRealtimeSeriesOptions options,
+            int stalePollIntervals,
             int batchSize)
-            : base(scopeFactory, pollInterval)
+            : base(scopeFactory, options.UpdateInterval!.Value)
         {
             _logger = logger;
-            _instrumentFetchTimeout = instrumentFetchTimeout;
-            _stalePollThreshold = stalePollThreshold;
+            _instrumentFetchTimeout = options.InstrumentFetchTimeout;
+            _stalePollThreshold = options.UpdateInterval.Value * stalePollIntervals;
             _batchSize = batchSize > 0
                 ? batchSize
                 : throw new ArgumentOutOfRangeException(nameof(batchSize));

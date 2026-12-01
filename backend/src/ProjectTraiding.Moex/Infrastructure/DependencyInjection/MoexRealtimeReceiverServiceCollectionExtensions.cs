@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
+using ProjectTraiding.Moex.HttpNew.Options;
 using ProjectTraiding.Moex.Options;
 using ProjectTraiding.Moex.Realtime.Receiver;
 using ProjectTraiding.Moex.StorageBase.ClickHouse;
@@ -22,13 +23,7 @@ namespace ProjectTraiding.Moex.Infrastructure.DependencyInjection
             // и отключения работают и при выключенном приёмнике.
             services.AddTransient<RealtimeSubscriptionWriter>();
 
-            // Приёмник по умолчанию выключен. При выключенном признаке фоновые службы и их
-            // зависимые писатели не регистрируются — запуск API не начинает сбор. Секция
-            // читается здесь тем же приёмом, что и в AddMoexClients (Get<MoexOptions>), потому
-            // что на этапе построения контейнера привязанные настройки ещё недоступны.
-            MoexOptions moexOptions =
-                configuration.GetSection("Moex").Get<MoexOptions>() ?? new MoexOptions();
-            if (!moexOptions.RealtimeReceiverEnabled)
+            if (!configuration.GetValue<bool>("Moex:Realtime:Enabled"))
                 return services;
 
             services.AddSingleton<MoexReceiverInstrumentReader>();
@@ -39,37 +34,31 @@ namespace ProjectTraiding.Moex.Infrastructure.DependencyInjection
             services.AddHostedService(sp =>
             {
                 MoexOptions opt = sp.GetRequiredService<IOptions<MoexOptions>>().Value;
+                MoexRealtimeSeriesOptions series = sp.GetRequiredService<IOptionsMonitor<MoexRealtimeSeriesOptions>>().Get("trades");
                 return new TradesReceiverService(
                     sp.GetRequiredService<IServiceScopeFactory>(),
                     sp.GetRequiredService<ILogger<TradesReceiverService>>(),
-                    TimeSpan.FromSeconds(opt.TradesPollSeconds),
-                    opt.RealtimeInstrumentFetchTimeout,
-                    TimeSpan.FromSeconds(
-                        opt.TradesPollSeconds * (double)opt.RealtimeStalePollIntervals));
+                    series, opt.RealtimeStalePollIntervals);
             });
 
             services.AddHostedService(sp =>
             {
                 MoexOptions opt = sp.GetRequiredService<IOptions<MoexOptions>>().Value;
+                MoexRealtimeSeriesOptions series = sp.GetRequiredService<IOptionsMonitor<MoexRealtimeSeriesOptions>>().Get("orderbook");
                 return new OrderbookReceiverService(
                     sp.GetRequiredService<IServiceScopeFactory>(),
                     sp.GetRequiredService<ILogger<OrderbookReceiverService>>(),
-                    TimeSpan.FromSeconds(opt.OrderbookPollSeconds),
-                    opt.RealtimeInstrumentFetchTimeout,
-                    TimeSpan.FromSeconds(
-                        opt.OrderbookPollSeconds * (double)opt.RealtimeStalePollIntervals));
+                    series, opt.RealtimeStalePollIntervals);
             });
 
             services.AddHostedService(sp =>
             {
                 MoexOptions opt = sp.GetRequiredService<IOptions<MoexOptions>>().Value;
+                MoexRealtimeSeriesOptions series = sp.GetRequiredService<IOptionsMonitor<MoexRealtimeSeriesOptions>>().Get("candles");
                 return new CandlesReceiverService(
                     sp.GetRequiredService<IServiceScopeFactory>(),
                     sp.GetRequiredService<ILogger<CandlesReceiverService>>(),
-                    TimeSpan.FromSeconds(opt.CandlesPollSeconds),
-                    opt.RealtimeInstrumentFetchTimeout,
-                    TimeSpan.FromSeconds(
-                        opt.CandlesPollSeconds * (double)opt.RealtimeStalePollIntervals),
+                    series, opt.RealtimeStalePollIntervals,
                     candlesBatchSize);
             });
 

@@ -146,8 +146,10 @@ public static class MoexOptionsRegistration
                 .Validate(options => seriesDefaults["InstrumentFetchTimeout"] is not null, $"Moex:Realtime:Defaults:InstrumentFetchTimeout is required for {seriesName}.")
                 .Validate(options => seriesDefaults["DataRetryCount"] is not null, $"Moex:Realtime:Defaults:DataRetryCount is required for {seriesName}.")
                 .Validate(options => seriesDefaults["DataRetryInterval"] is not null, $"Moex:Realtime:Defaults:DataRetryInterval is required for {seriesName}.")
-                .Validate(options => options.UpdateInterval.HasValue != options.PublicationTimeMsk.HasValue,
-                    $"Moex:Realtime:Series:{seriesName}: exactly one of UpdateInterval and PublicationTimeMsk is required.")
+                .Validate(options => seriesName == "hi2"
+                    ? options.PublicationTimeMsk.HasValue && !options.UpdateInterval.HasValue
+                    : options.UpdateInterval.HasValue && !options.PublicationTimeMsk.HasValue,
+                    $"Moex:Realtime:Series:{seriesName}: HI2 requires PublicationTimeMsk; other series require UpdateInterval.")
                 .Validate(options => !options.UpdateInterval.HasValue || options.UpdateInterval.Value > TimeSpan.Zero,
                     $"Moex:Realtime:Series:{seriesName}:UpdateInterval must be positive.")
                 .Validate(options => options.PublicationDelay >= TimeSpan.Zero,

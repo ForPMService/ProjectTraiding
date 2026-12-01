@@ -106,10 +106,8 @@ namespace ProjectTraiding.Moex.Options
                 options.AttemptTimeout,
                 options.TotalRequestTimeout,
                 options.BodyReadTimeout,
-                options.RealtimeInstrumentFetchTimeout,
                 options.MaxRequestsPerSecond,
                 options.MaxConnectionsPerServer,
-                options.MaxPagesPerLoad,
                 !string.IsNullOrWhiteSpace(options.AlgKey));
         }
     }

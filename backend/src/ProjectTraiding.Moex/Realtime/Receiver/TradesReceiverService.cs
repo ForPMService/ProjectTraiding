@@ -1,3 +1,4 @@
+using ProjectTraiding.Moex.HttpNew.Options;
 using Microsoft.Extensions.Hosting;
 using ProjectTraiding.Moex.Clients;
 using ProjectTraiding.Moex.Infrastructure;
@@ -34,14 +35,13 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
         public TradesReceiverService(
             IServiceScopeFactory scopeFactory,
             ILogger<TradesReceiverService> logger,
-            TimeSpan pollInterval,
-            TimeSpan instrumentFetchTimeout,
-            TimeSpan stalePollThreshold)
-            : base(scopeFactory, pollInterval)
+            MoexRealtimeSeriesOptions options,
+            int stalePollIntervals)
+            : base(scopeFactory, options.UpdateInterval!.Value)
         {
             _logger = logger;
-            _instrumentFetchTimeout = instrumentFetchTimeout;
-            _stalePollThreshold = stalePollThreshold;
+            _instrumentFetchTimeout = options.InstrumentFetchTimeout;
+            _stalePollThreshold = options.UpdateInterval.Value * stalePollIntervals;
         }
 
         protected override void LogStarted(TimeSpan pollInterval)

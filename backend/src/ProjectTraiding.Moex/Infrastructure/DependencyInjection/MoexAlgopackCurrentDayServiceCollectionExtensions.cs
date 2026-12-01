@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
-using ProjectTraiding.Moex.Options;
+using ProjectTraiding.Moex.HttpNew.Options;
 using ProjectTraiding.Moex.Realtime.CurrentDay;
 using ProjectTraiding.Moex.Series;
 using ProjectTraiding.Moex.StorageBase.ClickHouse;
@@ -15,9 +15,7 @@ public static class MoexAlgopackCurrentDayServiceCollectionExtensions
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        MoexOptions moexOptions =
-            configuration.GetSection("Moex").Get<MoexOptions>() ?? new MoexOptions();
-        if (!moexOptions.AlgopackCurrentDayEnabled)
+        if (!configuration.GetValue<bool>("Moex:Realtime:Enabled"))
             return services;
 
         services.TryAddSingleton<MoexReceiverInstrumentReader>();
@@ -30,7 +28,7 @@ public static class MoexAlgopackCurrentDayServiceCollectionExtensions
             sp.GetRequiredService<StreamCursorWriter>(),
             sp.GetRequiredService<FutoiSubjectReader>(),
             batchSize,
-            sp.GetRequiredService<IOptions<MoexOptions>>(),
+            sp.GetRequiredService<IOptionsMonitor<MoexRealtimeSeriesOptions>>(),
             sp.GetRequiredService<ILogger<AlgopackCurrentDayService>>()));
 
         return services;
