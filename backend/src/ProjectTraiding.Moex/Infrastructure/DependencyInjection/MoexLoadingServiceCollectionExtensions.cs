@@ -1,6 +1,6 @@
 ﻿using Microsoft.Extensions.Options;
 using ProjectTraiding.Moex.Loading;
-using ProjectTraiding.Moex.Options;
+using ProjectTraiding.Moex.HttpNew.Options;
 using ProjectTraiding.Moex.Series;
 using ProjectTraiding.Moex.StorageBase.ClickHouse;
 using ProjectTraiding.Moex.StorageBase.Postgres;
@@ -60,23 +60,23 @@ namespace ProjectTraiding.Moex.Infrastructure.DependencyInjection
             // Фоновый исполнитель: интервал опроса и число дорожек — из настроек.
             services.AddHostedService(sp =>
             {
-                MoexOptions moexOptions = sp.GetRequiredService<IOptions<MoexOptions>>().Value;
+                MoexLoadingOptions loading = sp.GetRequiredService<IOptions<MoexLoadingOptions>>().Value;
                 return new MoexLoadBackgroundService(
                     sp.GetRequiredService<IServiceScopeFactory>(),
                     sp.GetRequiredService<MoexLoadTaskReader>(),
                     sp.GetRequiredService<ILogger<MoexLoadBackgroundService>>(),
-                    TimeSpan.FromSeconds(moexOptions.PollIntervalSeconds),
-                    moexOptions.LoadWorkerConcurrency);
+                    loading.TaskQueuePollInterval,
+                    sp.GetRequiredService<IOptions<MoexHistoryOptions>>().Value.LoadWorkerConcurrency);
             });
 
             services.AddHostedService(sp =>
             {
-                MoexOptions moexOptions = sp.GetRequiredService<IOptions<MoexOptions>>().Value;
+                MoexLoadingOptions loading = sp.GetRequiredService<IOptions<MoexLoadingOptions>>().Value;
                 return new ProjectTraiding.Moex.Deletion.InstrumentDeletionBackgroundService(
                     sp.GetRequiredService<IServiceScopeFactory>(),
                     sp.GetRequiredService<InstrumentDeletionQueueReader>(),
                     sp.GetRequiredService<ILogger<ProjectTraiding.Moex.Deletion.InstrumentDeletionBackgroundService>>(),
-                    TimeSpan.FromSeconds(moexOptions.PollIntervalSeconds));
+                    loading.TaskQueuePollInterval);
             });
 
             return services;

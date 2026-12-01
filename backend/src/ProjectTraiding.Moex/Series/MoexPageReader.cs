@@ -11,7 +11,7 @@ using ProjectTraiding.Moex.DataFormats;
 using ProjectTraiding.Moex.Infrastructure.Buffers;
 using ProjectTraiding.Moex.Infrastructure.Telemetry;
 using ProjectTraiding.Moex.HttpNew.Clients;
-using ProjectTraiding.Moex.Options;
+using ProjectTraiding.Moex.HttpNew.Options;
 using ProjectTraiding.Moex.Pagination;
 using ProjectTraiding.Moex.Parsing.Errors;
 using System.Text.Json;
@@ -25,14 +25,14 @@ public sealed class MoexPageReader
     private const int FixedPageSize = 500;
 
     private readonly MoexHttpClient _httpClient;
-    private readonly MoexOptions _options;
+    private readonly MoexLoadingOptions _options;
     private readonly ILogger<MoexPageReader> _logger;
 
     internal delegate ValueTask BetweenPages(CancellationToken cancellationToken);
 
     public MoexPageReader(
         MoexHttpClient httpClient,
-        IOptions<MoexOptions> options,
+        IOptions<MoexLoadingOptions> options,
         ILogger<MoexPageReader> logger)
     {
         _httpClient = httpClient;
