@@ -17,13 +17,10 @@ using System.Threading.RateLimiting;
 namespace ProjectTraiding.Moex.HttpNew.Clients;
 
 /// <summary>
-/// Регистрирует изолированные именованные конвейеры нового HTTP-контура. Вызов пока
-/// остаётся не подключённым к API и не создаёт запросов к бирже.
+/// Регистрирует именованные HTTP-конвейеры и единый бюджет запросов всех клиентов проекта Moex.
 /// </summary>
 public static class MoexHttpClientRegistration
 {
-    private const string RateLimiterKey = "MoexHttpNew";
-
     /// <summary>
     /// Добавляет четыре именованных клиента, один общий бюджет попыток и один
     /// приоритетный диспетчер нового контура. Options регистрируются здесь один раз.
@@ -35,12 +32,10 @@ public static class MoexHttpClientRegistration
         MoexMetrics.EnsureInitialized();
         services.AddMoexHttpNewOptions(configuration);
 
-        // Ключ изолирует новый контур от старого singleton того же класса. Оба новых
-        // ресурса принадлежат DI; старый и новый бюджеты нельзя одновременно включать
-        // для запросов с общим биржевым лимитом.
-        services.AddKeyedSingleton<TokenBucketRateLimiter>(
-            RateLimiterKey,
-            static (sp, _) =>
+        // Единственные bucket и диспетчер принадлежат DI. Сохранённые диагностические
+        // клиенты используют тот же диспетчер без отдельного бюджета или алиаса.
+        services.AddSingleton<TokenBucketRateLimiter>(
+            static sp =>
             {
                 MoexHttpLimitsOptions limits =
                     sp.GetRequiredService<IOptions<MoexHttpLimitsOptions>>().Value;
@@ -55,10 +50,9 @@ public static class MoexHttpClientRegistration
                 });
             });
 
-        services.AddKeyedSingleton<MoexPriorityRateLimiter>(
-            RateLimiterKey,
-            static (sp, key) => new MoexPriorityRateLimiter(
-                sp.GetRequiredKeyedService<TokenBucketRateLimiter>(key),
+        services.AddSingleton<MoexPriorityRateLimiter>(
+            static sp => new MoexPriorityRateLimiter(
+                sp.GetRequiredService<TokenBucketRateLimiter>(),
                 sp.GetRequiredService<IOptions<MoexHttpLimitsOptions>>().Value.RateLimitQueueLimit));
 
         // Фабрика singleton лениво загружает доверие только при первой сборке APIM-
@@ -162,7 +156,7 @@ public static class MoexHttpClientRegistration
         // Обработчики добавлены отдельными вызовами после resilience: повтор снова
         // проходит общий лимитер и получает один жетон; журналируется допущенная попытка.
         builder.AddHttpMessageHandler(sp => new MoexRateLimitHandler(
-            sp.GetRequiredKeyedService<MoexPriorityRateLimiter>(RateLimiterKey),
+            sp.GetRequiredService<MoexPriorityRateLimiter>(),
             sp.GetRequiredService<IOptionsMonitor<MoexHttpProfileOptions>>()
                 .Get(clientConfiguration.Profile).RateLimitAcquireTimeout,
             sp.GetRequiredService<ILogger<MoexRateLimitHandler>>(),

@@ -123,11 +123,11 @@ namespace ProjectTraiding.Moex.Clients
         [LoggerMessage(
           EventId = 152,
           EventName = "MoexOptionsApplied", Level = LogLevel.Information,
-          Message = "MOEX options applied: attemptTimeout={AttemptTimeout}, totalTimeout={TotalTimeout}, bodyReadTimeout={BodyReadTimeout}, maxRps={MaxRps}, maxConns={MaxConns}, algKeyConfigured={AlgKeyConfigured}.")]
+          Message = "MOEX options applied: attemptTimeout={AttemptTimeout}, totalTimeout={TotalTimeout}, bodyReadTimeout={BodyReadTimeout}, maxConns={MaxConns}, algKeyConfigured={AlgKeyConfigured}.")]
         public static partial void OptionsApplied(
           ILogger logger,
           TimeSpan attemptTimeout, TimeSpan totalTimeout, TimeSpan bodyReadTimeout,
-          int maxRps, int maxConns, bool algKeyConfigured);
+          int maxConns, bool algKeyConfigured);
 
         /// <summary>
         /// Логирует отказ ограничителя частоты: разрешение не получено, запрос в сеть не ушёл.

@@ -26,23 +26,6 @@ namespace ProjectTraiding.Moex.Options
         public TimeSpan BodyReadTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
         public int MaxConnectionsPerServer { get; set; } = 10;
-        // ── Rate Limiter ────────────────────────────────────
-
-        /// <summary>
-        /// Максимум HTTP-запросов к MOEX в секунду (все клиенты суммарно).
-        /// MOEX ≈ 10 req/sec на IP (частная переписка, май 2026). Держим на верхней границе 10;
-        /// проверка настроек не пропускает значения вне диапазона от одного до десяти.
-        /// </summary>
-        public int MaxRequestsPerSecond { get; set; } = 9;
-
-        /// <summary>
-        /// Максимум запросов, ожидающих жетон в очереди rate limiter.
-        /// Если очередь полна — мгновенный отказ MoexRateLimitRejectedException.
-        /// 64 — достаточно для нескольких параллельных пагинаций,
-        /// но не даёт копить тысячу запросов при зависании.
-        /// </summary>
-        public int RateLimitQueueLimit { get; set; } = 256;
-
         /// <summary>
         /// Предельное время ОДНОЙ попытки запроса — фазы до получения заголовков ответа.
         /// Владелец предела — слой устойчивости (Polly AttemptTimeout), а не общий тайм-аут

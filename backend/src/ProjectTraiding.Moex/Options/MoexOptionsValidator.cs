@@ -37,10 +37,6 @@ namespace ProjectTraiding.Moex.Options
                 throw new InvalidOperationException(
                     "Moex:AttemptTimeout не может превышать Moex:TotalRequestTimeout.");
 
-            if (options.MaxRequestsPerSecond is < 1 or > 10)
-                throw new InvalidOperationException(
-                    "Moex:MaxRequestsPerSecond должен быть в диапазоне от 1 до 10.");
-
             if (options.MaxConnectionsPerServer <= 0)
                 throw new InvalidOperationException("Moex:MaxConnectionsPerServer должен быть положительным.");
 
@@ -56,7 +52,6 @@ namespace ProjectTraiding.Moex.Options
                 options.AttemptTimeout,
                 options.TotalRequestTimeout,
                 options.BodyReadTimeout,
-                options.MaxRequestsPerSecond,
                 options.MaxConnectionsPerServer,
                 !string.IsNullOrWhiteSpace(options.AlgKey));
         }
