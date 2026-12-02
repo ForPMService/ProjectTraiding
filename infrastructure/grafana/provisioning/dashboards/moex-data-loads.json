@@ -43,11 +43,12 @@
     {
       "type": "timeseries",
       "title": "Строк записано / сек по виду и рынку",
+      "description": "Скорость подтверждённых вставок исходных рядов. Производные пятиминутные свечи TradeStats (candle_interval=5) исключены.",
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 9 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {
-          "expr": "sum by (data_kind, market) (rate(storage_insert_rows_total{flow=\"history\",outcome=\"success\"}[$__rate_interval]))",
+          "expr": "sum by (data_kind, market) (rate(storage_insert_rows_total{flow=\"history\",outcome=\"success\",candle_interval!=\"5\"}[$__rate_interval]))",
           "legendFormat": "{{ data_kind }} · {{ market }}",
           "refId": "A"
         }
@@ -58,24 +59,24 @@
     {
       "type": "stat",
       "title": "Получено, записано и отклонено за период",
-      "description": "Получено — физические строки, встреченные при разборе ответа MOEX; записано — строки в подтверждённых вставках ClickHouse, включая производные свечи TradeStats; отклонено — строки, отвергнутые парсером. Производные строки входят в количество записанных. Итоги относятся к заданиям, завершившимся в выбранном периоде; если задание началось раньше, учитывается весь его результат. Подтверждённые вставки не равны числу уникальных строк после дедупликации. Старые события без количественных полей не включаются в итоги.",
+      "description": "Получено — RowsReceived физических строк MOEX; записано — RowsWritten минус DerivedRowsWritten, то есть подтверждённые вставки исходного ряда без производных пятиминутных свечей TradeStats; отклонено — RowsSkipped. Все три итога используют завершённые события с полным набором количественных полей и группируются по виду данных и рынку; учитываются все исходы задания, включая частично записанные ошибки и отмены. Если задание началось раньше выбранного периода, учитывается весь его результат. Подтверждённые вставки не равны числу уникальных строк после дедупликации.",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 9 },
       "datasource": { "type": "loki", "uid": "loki" },
       "targets": [
         {
-          "expr": "sum by (DataKind, Market) (sum_over_time({service_name=\"ProjectTraiding.Api\"} |= \"Load task completed:\" | RowsReceived != \"\" | unwrap RowsReceived | __error__=\"\" [$__range]))",
+          "expr": "sum by (DataKind, Market) (sum_over_time({service_name=\"ProjectTraiding.Api\"} |= \"Load task completed:\" | DataKind != \"\" | Market != \"\" | RowsReceived != \"\" | RowsWritten != \"\" | RowsSkipped != \"\" | DerivedRowsWritten != \"\" | unwrap RowsReceived | __error__=\"\" [$__range]))",
           "legendFormat": "получено · {{ DataKind }} · {{ Market }}",
           "queryType": "instant",
           "refId": "A"
         },
         {
-          "expr": "sum by (DataKind, Market) (sum_over_time({service_name=\"ProjectTraiding.Api\"} |= \"Load task completed:\" | RowsWritten != \"\" | unwrap RowsWritten | __error__=\"\" [$__range]))",
+          "expr": "sum by (DataKind, Market) (sum_over_time({service_name=\"ProjectTraiding.Api\"} |= \"Load task completed:\" | DataKind != \"\" | Market != \"\" | RowsReceived != \"\" | RowsWritten != \"\" | RowsSkipped != \"\" | DerivedRowsWritten != \"\" | unwrap RowsWritten | __error__=\"\" [$__range])) - sum by (DataKind, Market) (sum_over_time({service_name=\"ProjectTraiding.Api\"} |= \"Load task completed:\" | DataKind != \"\" | Market != \"\" | RowsReceived != \"\" | RowsWritten != \"\" | RowsSkipped != \"\" | DerivedRowsWritten != \"\" | unwrap DerivedRowsWritten | __error__=\"\" [$__range]))",
           "legendFormat": "записано · {{ DataKind }} · {{ Market }}",
           "queryType": "instant",
           "refId": "B"
         },
         {
-          "expr": "sum by (DataKind, Market) (sum_over_time({service_name=\"ProjectTraiding.Api\"} |= \"Load task completed:\" | RowsSkipped != \"\" | unwrap RowsSkipped | __error__=\"\" [$__range]))",
+          "expr": "sum by (DataKind, Market) (sum_over_time({service_name=\"ProjectTraiding.Api\"} |= \"Load task completed:\" | DataKind != \"\" | Market != \"\" | RowsReceived != \"\" | RowsWritten != \"\" | RowsSkipped != \"\" | DerivedRowsWritten != \"\" | unwrap RowsSkipped | __error__=\"\" [$__range]))",
           "legendFormat": "отклонено · {{ DataKind }} · {{ Market }}",
           "queryType": "instant",
           "refId": "C"
@@ -215,11 +216,12 @@
     {
       "type": "timeseries",
       "title": "Строк записано / сек по виду и рынку",
+      "description": "Скорость подтверждённых вставок исходных рядов. Производные пятиминутные свечи TradeStats (candle_interval=5) исключены.",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 42 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {
-          "expr": "sum by (data_kind, market) (rate(storage_insert_rows_total{flow=\"realtime\",outcome=\"success\"}[$__rate_interval]))",
+          "expr": "sum by (data_kind, market) (rate(storage_insert_rows_total{flow=\"realtime\",outcome=\"success\",candle_interval!=\"5\"}[$__rate_interval]))",
           "legendFormat": "{{ data_kind }} · {{ market }}",
           "refId": "A"
         }
@@ -294,7 +296,7 @@
     {
       "type": "stat",
       "title": "Получено, записано и отклонено за период",
-      "description": "Получено — физические строки ответа после завершённого разбора; записано — строки, переданные в успешно завершённую операцию записи; отклонено — строки, отвергнутые парсером. Значения приведены за выбранный период и могут различаться из-за отбора, обновлений, холодного старта или получения производных записей. Расхождение само по себе не доказывает потерю данных. Отсутствие ряда означает отсутствие метрики в выбранном интервале, а не доказанный ноль.",
+      "description": "Получено и отклонено — прирост счётчиков физических строк и отказов парсера за выбранный диапазон. Записано — оценка прироста подтверждённых вставок storage_insert_rows_total за тот же диапазон с исключением производных пятиминутных свечей TradeStats (candle_interval=5). Prometheus increase оценивает прирост счётчика с учётом экстраполяции и округления; это не точный журналовый итог. Значения могут различаться из-за отбора по курсору, повторной доставки, холодного старта и обновления свечей; отсутствие ряда не доказывает ноль.",
       "gridPos": { "h": 8, "w": 24, "x": 0, "y": 62 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
@@ -304,7 +306,7 @@
           "refId": "A"
         },
         {
-          "expr": "sum by (data_kind, market) (increase(storage_insert_rows_total{flow=\"realtime\",outcome=\"success\"}[$__range]))",
+          "expr": "sum by (data_kind, market) (increase(storage_insert_rows_total{flow=\"realtime\",outcome=\"success\",candle_interval!=\"5\"}[$__range]))",
           "legendFormat": "записано · {{ data_kind }} · {{ market }}",
           "refId": "B"
         },
