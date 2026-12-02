@@ -338,7 +338,7 @@
           "refId": "B"
         },
         {
-          "expr": "sum by (data_kind, market) (increase(moex_rows_skipped_total{flow=\"realtime\"}[$__range])) or on (data_kind, market) (sum by (data_kind, market) (increase(moex_rows_received_total{flow=\"realtime\"}[$__range])) * 0)",
+          "expr": "sum by (data_kind, market) (increase(moex_rows_skipped_total{flow=\"realtime\"}[$__range]))",
           "legendFormat": "отклонено · {{ data_kind }} · {{ market }}",
           "instant": true,
           "range": false,
