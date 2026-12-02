@@ -28,14 +28,14 @@ internal static class OrderbookParser
         long? seqNum = null;
         long? decimals = null;
 
-        if (!(ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out boardId, out error)
+        if (!(ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out boardId, out error, allowNull: true)
             && ParseHelpersUtf8.TryNextStringToken(ref reader, ref columnIndex, out error)
             && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out buySell, out error)
             && ParseHelpersUtf8.TryNextDouble(ref reader, ref columnIndex, out price, out error)
             && ParseHelpersUtf8.TryNextLong(ref reader, ref columnIndex, out quantity, out error)
             && ParseHelpersUtf8.TryNextLong(ref reader, ref columnIndex, out seqNum, out error)
-            && ParseHelpersUtf8.TryNextStringToken(ref reader, ref columnIndex, out error)
-            && ParseHelpersUtf8.TryNextLong(ref reader, ref columnIndex, out decimals, out error)))
+            && ParseHelpersUtf8.TryNextStringToken(ref reader, ref columnIndex, out error, allowNull: true)
+            && ParseHelpersUtf8.TryNextLong(ref reader, ref columnIndex, out decimals, out error, allowNull: true)))
         {
             return false;
         }

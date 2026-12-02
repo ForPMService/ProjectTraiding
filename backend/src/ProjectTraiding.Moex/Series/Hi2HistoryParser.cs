@@ -21,9 +21,9 @@ internal static class Hi2HistoryParser
             && ParseHelpersUtf8.TryNextTime(ref reader, ref columnIndex, out time, out error)
             && ParseHelpersUtf8.TryNextStringToken(ref reader, ref columnIndex, out error)
             && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out string? metric, out error)
-            && ParseHelpersUtf8.TryNextDouble(ref reader, ref columnIndex, out double? value, out error)
+            && ParseHelpersUtf8.TryNextDouble(ref reader, ref columnIndex, out double? value, out error, allowNull: true)
             && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out string? reference, out error, allowNull: true)
-            && ParseHelpersUtf8.TryNextSystime(ref reader, ref columnIndex, out ulong? systime, out error)))
+            && ParseHelpersUtf8.TryNextSystime(ref reader, ref columnIndex, out ulong? systime, out error, allowNull: true)))
         {
             if (date.HasValue && time.HasValue)
                 sourceTime = date.Value.ToDateTime(time.Value, DateTimeKind.Unspecified);
@@ -70,11 +70,11 @@ internal static class Hi2HistoryParser
         if (!(ParseHelpersUtf8.TryNextDate(ref reader, ref columnIndex, out date, out error)
             && ParseHelpersUtf8.TryNextTime(ref reader, ref columnIndex, out time, out error)
             && ParseHelpersUtf8.TryNextStringToken(ref reader, ref columnIndex, out error)
-            && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out string? assetCode, out error)
+            && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out string? assetCode, out error, allowNull: true)
             && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out string? metric, out error)
-            && ParseHelpersUtf8.TryNextDouble(ref reader, ref columnIndex, out double? value, out error)
+            && ParseHelpersUtf8.TryNextDouble(ref reader, ref columnIndex, out double? value, out error, allowNull: true)
             && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out string? reference, out error, allowNull: true)
-            && ParseHelpersUtf8.TryNextSystime(ref reader, ref columnIndex, out ulong? systime, out error)))
+            && ParseHelpersUtf8.TryNextSystime(ref reader, ref columnIndex, out ulong? systime, out error, allowNull: true)))
         {
             if (date.HasValue && time.HasValue)
                 sourceTime = date.Value.ToDateTime(time.Value, DateTimeKind.Unspecified);

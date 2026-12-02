@@ -509,10 +509,11 @@ private static bool TryReadNextScalar(
 
 internal static bool TryNextInt(
     ref Utf8JsonReader reader, ref int columnIndex,
-    out int? value, out string? error)
+    out int? value, out string? error,
+    bool allowNull = false)
 {
     value = null;
-    if (!TryReadNextScalar(ref reader, ref columnIndex, out error))
+    if (!TryReadNextScalar(ref reader, ref columnIndex, out error, allowNull))
         return false;
     value = ReadInt(ref reader, out error);
     return error is null;
@@ -560,10 +561,13 @@ internal static bool TryNextString(
 /// </summary>
 internal static bool TryNextStringToken(
     ref Utf8JsonReader reader, ref int columnIndex,
-    out string? error)
+    out string? error,
+    bool allowNull = false)
 {
-    if (!TryReadNextScalar(ref reader, ref columnIndex, out error))
+    if (!TryReadNextScalar(ref reader, ref columnIndex, out error, allowNull))
         return false;
+    if (allowNull && reader.TokenType == JsonTokenType.Null)
+        return true;
     ExpectString(ref reader, out error);
     return error is null;
 }
@@ -592,10 +596,11 @@ internal static bool TryNextTime(
 
 internal static bool TryNextSystime(
     ref Utf8JsonReader reader, ref int columnIndex,
-    out ulong? value, out string? error)
+    out ulong? value, out string? error,
+    bool allowNull = false)
 {
     value = null;
-    if (!TryReadNextScalar(ref reader, ref columnIndex, out error))
+    if (!TryReadNextScalar(ref reader, ref columnIndex, out error, allowNull))
         return false;
     value = ReadSystime(ref reader, out error);
     return error is null;

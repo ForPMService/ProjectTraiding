@@ -21,19 +21,19 @@ internal static class FutoiHistoryParser
         DateOnly? date = null;
         TimeOnly? time = null;
 
-        if (!(ParseHelpersUtf8.TryNextInt(ref reader, ref columnIndex, out int? sessId, out error)
-            && ParseHelpersUtf8.TryNextInt(ref reader, ref columnIndex, out int? seqnum, out error)
+        if (!(ParseHelpersUtf8.TryNextInt(ref reader, ref columnIndex, out int? sessId, out error, allowNull: true)
+            && ParseHelpersUtf8.TryNextInt(ref reader, ref columnIndex, out int? seqnum, out error, allowNull: true)
             && ParseHelpersUtf8.TryNextDate(ref reader, ref columnIndex, out date, out error)
             && ParseHelpersUtf8.TryNextTime(ref reader, ref columnIndex, out time, out error)
             && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out string? ticker, out error)
             && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out string? clgroup, out error)
-            && ParseHelpersUtf8.TryNextLong(ref reader, ref columnIndex, out long? pos, out error)
-            && ParseHelpersUtf8.TryNextLong(ref reader, ref columnIndex, out long? posLong, out error)
-            && ParseHelpersUtf8.TryNextLong(ref reader, ref columnIndex, out long? posShort, out error)
-            && ParseHelpersUtf8.TryNextLong(ref reader, ref columnIndex, out long? posLongNum, out error)
-            && ParseHelpersUtf8.TryNextLong(ref reader, ref columnIndex, out long? posShortNum, out error)
-            && ParseHelpersUtf8.TryNextSystime(ref reader, ref columnIndex, out ulong? systime, out error)
-            && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out string? tradeSessionDate, out error)))
+            && ParseHelpersUtf8.TryNextLong(ref reader, ref columnIndex, out long? pos, out error, allowNull: true)
+            && ParseHelpersUtf8.TryNextLong(ref reader, ref columnIndex, out long? posLong, out error, allowNull: true)
+            && ParseHelpersUtf8.TryNextLong(ref reader, ref columnIndex, out long? posShort, out error, allowNull: true)
+            && ParseHelpersUtf8.TryNextLong(ref reader, ref columnIndex, out long? posLongNum, out error, allowNull: true)
+            && ParseHelpersUtf8.TryNextLong(ref reader, ref columnIndex, out long? posShortNum, out error, allowNull: true)
+            && ParseHelpersUtf8.TryNextSystime(ref reader, ref columnIndex, out ulong? systime, out error, allowNull: true)
+            && ParseHelpersUtf8.TryNextString(ref reader, ref columnIndex, out string? tradeSessionDate, out error, allowNull: true)))
         {
             if (date.HasValue && time.HasValue)
                 sourceTime = date.Value.ToDateTime(time.Value, DateTimeKind.Unspecified);
