@@ -59,30 +59,41 @@
     {
       "type": "stat",
       "title": "Получено, записано и отклонено за период",
-      "description": "Получено — RowsReceived физических строк MOEX; записано — RowsWritten минус DerivedRowsWritten, то есть подтверждённые вставки исходного ряда без производных пятиминутных свечей TradeStats; отклонено — RowsSkipped. Все три итога используют завершённые события с полным набором количественных полей и группируются по виду данных и рынку; учитываются все исходы задания, включая частично записанные ошибки и отмены. Если задание началось раньше выбранного периода, учитывается весь его результат. Подтверждённые вставки не равны числу уникальных строк после дедупликации.",
+      "description": "Получено — RowsReceived физических строк MOEX; записано — RowsWritten минус DerivedRowsWritten, то есть подтверждённые вставки исходного ряда без производных пятиминутных свечей TradeStats; отклонено — RowsSkipped. Все три итога суммируют завершённые события за выбранный период с полным набором количественных полей и группируются по виду данных и рынку; учитываются все исходы задания, включая частично записанные ошибки и отмены. Если задание началось раньше выбранного периода, учитывается весь его результат. Подтверждённые вставки не равны числу уникальных строк после дедупликации.",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 9 },
       "datasource": { "type": "loki", "uid": "loki" },
       "targets": [
         {
-          "expr": "sum by (DataKind, Market) (sum_over_time({service_name=\"ProjectTraiding.Api\"} |= \"Load task completed:\" | DataKind != \"\" | Market != \"\" | RowsReceived != \"\" | RowsWritten != \"\" | RowsSkipped != \"\" | DerivedRowsWritten != \"\" | unwrap RowsReceived | __error__=\"\" [$__range]))",
-          "legendFormat": "получено · {{ DataKind }} · {{ Market }}",
+          "expr": "sum by (load_kind, load_market) (sum_over_time({service_name=\"ProjectTraiding.Api\"} |= \"Load task completed:\" | pattern \"Load task completed: id=<_>, dataKind=<load_kind>, market=<load_market>, outcome=<load_outcome>, rowsReceived=<rows_received>, rowsWritten=<rows_written>, rowsSkipped=<rows_skipped>, derivedRowsWritten=<derived_rows_written>, rows=<rows>\" | load_kind != \"\" | load_market != \"\" | load_outcome != \"\" | rows_received != \"\" | rows_written != \"\" | rows_skipped != \"\" | derived_rows_written != \"\" | unwrap rows_received | __error__=\"\" [$__range]))",
+          "legendFormat": "получено · {{load_kind}} · {{load_market}}",
           "queryType": "instant",
           "refId": "A"
         },
         {
-          "expr": "sum by (DataKind, Market) (sum_over_time({service_name=\"ProjectTraiding.Api\"} |= \"Load task completed:\" | DataKind != \"\" | Market != \"\" | RowsReceived != \"\" | RowsWritten != \"\" | RowsSkipped != \"\" | DerivedRowsWritten != \"\" | unwrap RowsWritten | __error__=\"\" [$__range])) - sum by (DataKind, Market) (sum_over_time({service_name=\"ProjectTraiding.Api\"} |= \"Load task completed:\" | DataKind != \"\" | Market != \"\" | RowsReceived != \"\" | RowsWritten != \"\" | RowsSkipped != \"\" | DerivedRowsWritten != \"\" | unwrap DerivedRowsWritten | __error__=\"\" [$__range]))",
-          "legendFormat": "записано · {{ DataKind }} · {{ Market }}",
+          "expr": "sum by (load_kind, load_market) (sum_over_time({service_name=\"ProjectTraiding.Api\"} |= \"Load task completed:\" | pattern \"Load task completed: id=<_>, dataKind=<load_kind>, market=<load_market>, outcome=<load_outcome>, rowsReceived=<rows_received>, rowsWritten=<rows_written>, rowsSkipped=<rows_skipped>, derivedRowsWritten=<derived_rows_written>, rows=<rows>\" | load_kind != \"\" | load_market != \"\" | load_outcome != \"\" | rows_received != \"\" | rows_written != \"\" | rows_skipped != \"\" | derived_rows_written != \"\" | unwrap rows_written | __error__=\"\" [$__range])) - sum by (load_kind, load_market) (sum_over_time({service_name=\"ProjectTraiding.Api\"} |= \"Load task completed:\" | pattern \"Load task completed: id=<_>, dataKind=<load_kind>, market=<load_market>, outcome=<load_outcome>, rowsReceived=<rows_received>, rowsWritten=<rows_written>, rowsSkipped=<rows_skipped>, derivedRowsWritten=<derived_rows_written>, rows=<rows>\" | load_kind != \"\" | load_market != \"\" | load_outcome != \"\" | rows_received != \"\" | rows_written != \"\" | rows_skipped != \"\" | derived_rows_written != \"\" | unwrap derived_rows_written | __error__=\"\" [$__range]))",
+          "legendFormat": "записано · {{load_kind}} · {{load_market}}",
           "queryType": "instant",
           "refId": "B"
         },
         {
-          "expr": "sum by (DataKind, Market) (sum_over_time({service_name=\"ProjectTraiding.Api\"} |= \"Load task completed:\" | DataKind != \"\" | Market != \"\" | RowsReceived != \"\" | RowsWritten != \"\" | RowsSkipped != \"\" | DerivedRowsWritten != \"\" | unwrap RowsSkipped | __error__=\"\" [$__range]))",
-          "legendFormat": "отклонено · {{ DataKind }} · {{ Market }}",
+          "expr": "sum by (load_kind, load_market) (sum_over_time({service_name=\"ProjectTraiding.Api\"} |= \"Load task completed:\" | pattern \"Load task completed: id=<_>, dataKind=<load_kind>, market=<load_market>, outcome=<load_outcome>, rowsReceived=<rows_received>, rowsWritten=<rows_written>, rowsSkipped=<rows_skipped>, derivedRowsWritten=<derived_rows_written>, rows=<rows>\" | load_kind != \"\" | load_market != \"\" | load_outcome != \"\" | rows_received != \"\" | rows_written != \"\" | rows_skipped != \"\" | derived_rows_written != \"\" | unwrap rows_skipped | __error__=\"\" [$__range]))",
+          "legendFormat": "отклонено · {{load_kind}} · {{load_market}}",
           "queryType": "instant",
           "refId": "C"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "min": 0 }, "overrides": [] },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "decimals": 0, "min": 0, "color": { "mode": "fixed", "fixedColor": "blue" } },
+        "overrides": [
+          { "matcher": { "id": "byFrameRefID", "options": "A" }, "properties": [ { "id": "displayName", "value": "получено · ${__field.labels.load_kind} · ${__field.labels.load_market}" } ] },
+          { "matcher": { "id": "byFrameRefID", "options": "B" }, "properties": [ { "id": "displayName", "value": "записано · ${__field.labels.load_kind} · ${__field.labels.load_market}" } ] },
+          { "matcher": { "id": "byFrameRefID", "options": "C" }, "properties": [
+            { "id": "displayName", "value": "отклонено · ${__field.labels.load_kind} · ${__field.labels.load_market}" },
+            { "id": "color", "value": { "mode": "thresholds" } },
+            { "id": "thresholds", "value": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 1 } ] } }
+          ] }
+        ]
+      },
       "options": { "reduceOptions": { "calcs": ["lastNotNull"] } }
     },
     {
@@ -118,17 +129,18 @@
     {
       "type": "stat",
       "title": "Задания по исходу, виду и рынку за период",
+      "description": "Число событий завершения по фактическому исходу, виду и рынку. Ошибки и отмены отображаются отдельными исходами; значения окрашены нейтрально.",
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 25 },
       "datasource": { "type": "loki", "uid": "loki" },
       "targets": [
         {
-          "expr": "sum by (DataKind, Market, Outcome) (count_over_time({service_name=\"ProjectTraiding.Api\"} |= \"Load task completed:\" [$__range]))",
-          "legendFormat": "{{ Outcome }} · {{ DataKind }} · {{ Market }}",
+          "expr": "sum by (load_kind, load_market, load_outcome) (count_over_time({service_name=\"ProjectTraiding.Api\"} |= \"Load task completed:\" | pattern \"Load task completed: id=<_>, dataKind=<load_kind>, market=<load_market>, outcome=<load_outcome>,\" | load_kind != \"\" | load_market != \"\" | load_outcome != \"\" [$__range]))",
+          "legendFormat": "{{load_outcome}} · {{load_kind}} · {{load_market}}",
           "queryType": "instant",
           "refId": "A"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "min": 0 }, "overrides": [] },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "min": 0, "color": { "mode": "fixed", "fixedColor": "blue" } }, "overrides": [] },
       "options": { "reduceOptions": { "calcs": ["lastNotNull"] } }
     },
     {
@@ -140,26 +152,29 @@
         {
           "expr": "sum by (data_kind, market) (moex_load_tasks_active)",
           "legendFormat": "{{ data_kind }} · {{ market }}",
+          "instant": true,
+          "range": false,
           "refId": "A"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "min": 0 }, "overrides": [] },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "min": 0, "color": { "mode": "fixed", "fixedColor": "blue" } }, "overrides": [] },
       "options": { "reduceOptions": { "calcs": ["lastNotNull"] } }
     },
     {
       "type": "stat",
       "title": "Ошибки заданий по виду и рынку за период",
+      "description": "Число событий завершения с Outcome=error по виду и рынку. Для групп с событиями завершения без ошибок отображается 0; при отсутствии событий данных нет.",
       "gridPos": { "h": 4, "w": 6, "x": 18, "y": 25 },
       "datasource": { "type": "loki", "uid": "loki" },
       "targets": [
         {
-          "expr": "sum by (DataKind, Market) (count_over_time({service_name=\"ProjectTraiding.Api\"} |= \"Load task completed:\" | Outcome=\"error\" [$__range]))",
-          "legendFormat": "{{ DataKind }} · {{ Market }}",
+          "expr": "sum by (load_kind, load_market) (count_over_time({service_name=\"ProjectTraiding.Api\"} |= \"Load task completed:\" | pattern \"Load task completed: id=<_>, dataKind=<load_kind>, market=<load_market>, outcome=<load_outcome>,\" | load_kind != \"\" | load_market != \"\" | load_outcome=\"error\" [$__range])) or on (load_kind, load_market) (sum by (load_kind, load_market) (count_over_time({service_name=\"ProjectTraiding.Api\"} |= \"Load task completed:\" | pattern \"Load task completed: id=<_>, dataKind=<load_kind>, market=<load_market>, outcome=<load_outcome>,\" | load_kind != \"\" | load_market != \"\" | load_outcome != \"\" [$__range])) * 0)",
+          "legendFormat": "{{load_kind}} · {{load_market}}",
           "queryType": "instant",
           "refId": "A"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "min": 0 }, "overrides": [] },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "min": 0, "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 1 } ] } }, "overrides": [] },
       "options": { "reduceOptions": { "calcs": ["lastNotNull"] } }
     },
     {
@@ -239,6 +254,8 @@
         {
           "expr": "max by (data_kind, market) (moex_realtime_last_poll_age_seconds{candle_interval=\"\"})",
           "legendFormat": "{{ data_kind }} · {{ market }}",
+          "instant": true,
+          "range": false,
           "refId": "A"
         }
       ],
@@ -255,6 +272,8 @@
         {
           "expr": "max by (data_kind, market) (moex_realtime_data_age_seconds{candle_interval=\"\"})",
           "legendFormat": "{{ data_kind }} · {{ market }}",
+          "instant": true,
+          "range": false,
           "refId": "A"
         }
       ],
@@ -271,6 +290,8 @@
         {
           "expr": "sum by (data_kind, market) (moex_realtime_stale_instruments)",
           "legendFormat": "{{ data_kind }} · {{ market }}",
+          "instant": true,
+          "range": false,
           "refId": "A"
         }
       ],
@@ -287,6 +308,8 @@
         {
           "expr": "sum by (data_kind, market) (moex_realtime_active_instruments)",
           "legendFormat": "{{ data_kind }} · {{ market }}",
+          "instant": true,
+          "range": false,
           "refId": "A"
         }
       ],
@@ -296,27 +319,44 @@
     {
       "type": "stat",
       "title": "Получено, записано и отклонено за период",
-      "description": "Получено и отклонено — прирост счётчиков физических строк и отказов парсера за выбранный диапазон. Записано — оценка прироста подтверждённых вставок storage_insert_rows_total за тот же диапазон с исключением производных пятиминутных свечей TradeStats (candle_interval=5). Prometheus increase оценивает прирост счётчика с учётом экстраполяции и округления; это не точный журналовый итог. Значения могут различаться из-за отбора по курсору, повторной доставки, холодного старта и обновления свечей; отсутствие ряда не доказывает ноль.",
+      "description": "Получено, записано и отклонено — оценка прироста соответствующих счётчиков за выбранный диапазон. Записано исключает производные пятиминутные свечи TradeStats (candle_interval=5). Если счётчик отказов парсера отсутствует, 0 показывается только для групп, где есть данные о полученных строках; без таких данных серия остаётся пустой. Prometheus increase использует экстраполяцию и округление, поэтому это не точный журналовый итог. Значения могут различаться из-за отбора по курсору, повторной доставки, холодного старта и обновления свечей.",
       "gridPos": { "h": 8, "w": 24, "x": 0, "y": 62 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {
           "expr": "sum by (data_kind, market) (increase(moex_rows_received_total{flow=\"realtime\"}[$__range]))",
           "legendFormat": "получено · {{ data_kind }} · {{ market }}",
+          "instant": true,
+          "range": false,
           "refId": "A"
         },
         {
           "expr": "sum by (data_kind, market) (increase(storage_insert_rows_total{flow=\"realtime\",outcome=\"success\",candle_interval!=\"5\"}[$__range]))",
           "legendFormat": "записано · {{ data_kind }} · {{ market }}",
+          "instant": true,
+          "range": false,
           "refId": "B"
         },
         {
-          "expr": "sum by (data_kind, market) (increase(moex_rows_skipped_total{flow=\"realtime\"}[$__range]))",
+          "expr": "sum by (data_kind, market) (increase(moex_rows_skipped_total{flow=\"realtime\"}[$__range])) or on (data_kind, market) (sum by (data_kind, market) (increase(moex_rows_received_total{flow=\"realtime\"}[$__range])) * 0)",
           "legendFormat": "отклонено · {{ data_kind }} · {{ market }}",
+          "instant": true,
+          "range": false,
           "refId": "C"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "min": 0 }, "overrides": [] },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "decimals": 0, "min": 0, "color": { "mode": "fixed", "fixedColor": "blue" } },
+        "overrides": [
+          { "matcher": { "id": "byFrameRefID", "options": "A" }, "properties": [ { "id": "displayName", "value": "получено · ${__field.labels.data_kind} · ${__field.labels.market}" } ] },
+          { "matcher": { "id": "byFrameRefID", "options": "B" }, "properties": [ { "id": "displayName", "value": "записано · ${__field.labels.data_kind} · ${__field.labels.market}" } ] },
+          { "matcher": { "id": "byFrameRefID", "options": "C" }, "properties": [
+            { "id": "displayName", "value": "отклонено · ${__field.labels.data_kind} · ${__field.labels.market}" },
+            { "id": "color", "value": { "mode": "thresholds" } },
+            { "id": "thresholds", "value": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 0.000000001 } ] } }
+          ] }
+        ]
+      },
       "options": { "reduceOptions": { "calcs": ["lastNotNull"] } }
     },
     {
@@ -375,6 +415,8 @@
         {
           "expr": "max by (market, candle_interval) (moex_realtime_last_poll_age_seconds{data_kind=\"candles\",candle_interval!=\"\"})",
           "legendFormat": "{{ market }} · {{ candle_interval }}",
+          "instant": true,
+          "range": false,
           "refId": "A"
         }
       ],
@@ -392,6 +434,8 @@
         {
           "expr": "max by (market, candle_interval) (moex_realtime_data_age_seconds{data_kind=\"candles\",candle_interval!=\"\"})",
           "legendFormat": "{{ market }} · {{ candle_interval }}",
+          "instant": true,
+          "range": false,
           "refId": "A"
         }
       ],

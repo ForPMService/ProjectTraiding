@@ -18,8 +18,8 @@
     },
     {
       "type": "timeseries",
-      "title": "API — физическая память (Working Set)",
-      "description": "Физическая память каждого действующего экземпляра API. Исторические значения сохраняются по экземплярам; память разных запусков не суммируется.",
+      "title": "Память API",
+      "description": "Физическая память (Working Set) выбранного экземпляра API. Исторические значения сохраняются по экземплярам; память разных запусков не суммируется. Выберите экземпляр в фильтре выше.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -32,8 +32,8 @@
       },
       "targets": [
         {
-          "expr": "dotnet_process_memory_working_set_bytes{exported_job=\"ProjectTraiding.Api\"} and on (exported_instance) (time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\"} < 30)",
-          "legendFormat": "{{ exported_instance }}",
+          "expr": "dotnet_process_memory_working_set_bytes{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"} and on (exported_instance) (time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"} < 30)",
+          "legendFormat": "Память API",
           "refId": "A"
         }
       ],
@@ -47,8 +47,8 @@
     },
     {
       "type": "timeseries",
-      "title": "API — CPU (логические ядра)",
-      "description": "Среднее число логических ядер, используемых каждым действующим экземпляром API. Например, 0,5 означает половину вычислительного времени одного логического ядра.",
+      "title": "CPU API",
+      "description": "Среднее число логических ядер, используемых выбранным действующим экземпляром API. Например, 0,5 означает половину вычислительного времени одного логического ядра. Выберите экземпляр в фильтре выше.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -61,8 +61,8 @@
       },
       "targets": [
         {
-          "expr": "sum by (exported_instance) (rate(dotnet_process_cpu_time_seconds_total{exported_job=\"ProjectTraiding.Api\"}[$__rate_interval])) and on (exported_instance) (time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\"} < 30)",
-          "legendFormat": "{{ exported_instance }}",
+          "expr": "sum by (exported_instance) (rate(dotnet_process_cpu_time_seconds_total{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"}[$__rate_interval])) and on (exported_instance) (time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"} < 30)",
+          "legendFormat": "CPU API",
           "refId": "A"
         }
       ],
@@ -87,7 +87,8 @@
     },
     {
       "type": "timeseries",
-      "title": "Размер управляемой кучи после последней сборки мусора по экземплярам",
+      "title": "Управляемая куча",
+      "description": "Размер управляемой кучи после последней сборки мусора у выбранного экземпляра API. Это значение последней сборки, а не непрерывное измерение текущей живой кучи.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -100,8 +101,8 @@
       },
       "targets": [
         {
-          "expr": "sum by (exported_instance) (dotnet_gc_last_collection_heap_size_bytes{exported_job=\"ProjectTraiding.Api\"})",
-          "legendFormat": "{{ exported_instance }}",
+          "expr": "sum by (exported_instance) (dotnet_gc_last_collection_heap_size_bytes{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"})",
+          "legendFormat": "Управляемая куча",
           "refId": "A"
         }
       ],
@@ -115,7 +116,8 @@
     },
     {
       "type": "timeseries",
-      "title": "GC Collections / сек по поколению",
+      "title": "Сборки GC в секунду по поколению",
+      "description": "Средняя скорость сборок каждого поколения за фиксированное окно 5 минут. Это не число сборок за одну секунду.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -128,8 +130,8 @@
       },
       "targets": [
         {
-          "expr": "sum by (exported_instance, gc_heap_generation) (rate(dotnet_gc_collections_total{exported_job=\"ProjectTraiding.Api\"}[$__rate_interval]))",
-          "legendFormat": "{{ gc_heap_generation }} · {{ exported_instance }}",
+          "expr": "sum by (exported_instance, gc_heap_generation) (rate(dotnet_gc_collections_total{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"}[5m]))",
+          "legendFormat": "{{ gc_heap_generation }}",
           "refId": "A"
         }
       ],
@@ -148,8 +150,8 @@
     },
     {
       "type": "timeseries",
-      "title": "Размер управляемой кучи по поколениям и экземплярам",
-      "description": "Размер управляемой кучи после последней сборки мусора с сохранением всех экспортируемых поколений и областей памяти.",
+      "title": "Управляемая куча по поколениям",
+      "description": "Размер управляемой кучи после последней сборки мусора выбранного экземпляра с сохранением поколений gen0, gen1, gen2 и областей LOH/POH. Это не непрерывное измерение текущей живой кучи.",
       "gridPos": {
         "h": 8,
         "w": 24,
@@ -162,8 +164,8 @@
       },
       "targets": [
         {
-          "expr": "sum by (exported_instance, gc_heap_generation) (dotnet_gc_last_collection_heap_size_bytes{exported_job=\"ProjectTraiding.Api\"})",
-          "legendFormat": "{{ gc_heap_generation }} · {{ exported_instance }}",
+          "expr": "sum by (exported_instance, gc_heap_generation) (dotnet_gc_last_collection_heap_size_bytes{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"})",
+          "legendFormat": "{{ gc_heap_generation }}",
           "refId": "A"
         }
       ],
@@ -182,7 +184,7 @@
     },
     {
       "type": "stat",
-      "title": "Размер управляемой кучи после последней сборки мусора",
+      "title": "Управляемая куча API",
       "gridPos": {
         "h": 4,
         "w": 4,
@@ -195,8 +197,8 @@
       },
       "targets": [
         {
-          "expr": "sum by (exported_instance) (dotnet_gc_last_collection_heap_size_bytes{exported_job=\"ProjectTraiding.Api\"}) and on (exported_instance) (time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\"} < 30)",
-          "legendFormat": "{{ exported_instance }}",
+          "expr": "sum by (exported_instance) (dotnet_gc_last_collection_heap_size_bytes{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"}) and on (exported_instance) (time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"} < 30)",
+          "legendFormat": "Управляемая куча API",
           "instant": true,
           "range": false,
           "refId": "A"
@@ -248,8 +250,8 @@
       },
       "targets": [
         {
-          "expr": "dotnet_thread_pool_thread_count{exported_job=\"ProjectTraiding.Api\"} and on (exported_instance) (time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\"} < 30)",
-          "legendFormat": "{{ exported_instance }}",
+          "expr": "dotnet_thread_pool_thread_count{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"} and on (exported_instance) (time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"} < 30)",
+          "legendFormat": "Потоки ThreadPool",
           "instant": true,
           "range": false,
           "refId": "A"
@@ -271,7 +273,7 @@
     },
     {
       "type": "stat",
-      "title": "ThreadPool Queue",
+      "title": "Очередь ThreadPool",
       "gridPos": {
         "h": 4,
         "w": 4,
@@ -284,8 +286,8 @@
       },
       "targets": [
         {
-          "expr": "dotnet_thread_pool_queue_length{exported_job=\"ProjectTraiding.Api\"} and on (exported_instance) (time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\"} < 30)",
-          "legendFormat": "{{ exported_instance }}",
+          "expr": "dotnet_thread_pool_queue_length{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"} and on (exported_instance) (time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"} < 30)",
+          "legendFormat": "Очередь ThreadPool",
           "instant": true,
           "range": false,
           "refId": "A"
@@ -323,13 +325,84 @@
       }
     },
     {
+      "id": 1101,
+      "type": "timeseries",
+      "title": "Скорость выделения управляемой памяти",
+      "description": "Средняя скорость выделения управляемой памяти за фиксированное окно 5 минут для выбранного экземпляра API.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 30
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum by (exported_instance) (rate(dotnet_gc_heap_total_allocated_bytes_total{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"}[5m]))",
+          "legendFormat": "байт/с",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 1102,
+      "type": "timeseries",
+      "title": "Доля времени пауз GC",
+      "description": "Доля времени, проведённая в паузах GC, как rate накопительной длительности пауз за фиксированное окно 5 минут. Значение от 0 до 1; умножения на 100 в запросе нет.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 30
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum by (exported_instance) (rate(dotnet_gc_pause_time_seconds_total{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"}[5m]))",
+          "legendFormat": "доля времени пауз",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
       "type": "row",
       "title": "HTTP к нашему API",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 30
+        "y": 38
       },
       "collapsed": false
     },
@@ -340,7 +413,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 31
+        "y": 39
       },
       "datasource": {
         "type": "prometheus",
@@ -369,7 +442,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 31
+        "y": 39
       },
       "datasource": {
         "type": "prometheus",
@@ -412,7 +485,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 39
+        "y": 47
       },
       "datasource": {
         "type": "prometheus",
@@ -459,7 +532,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 39
+        "y": 47
       },
       "datasource": {
         "type": "prometheus",
@@ -467,8 +540,8 @@
       },
       "targets": [
         {
-          "expr": "time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\"}",
-          "legendFormat": "{{ exported_instance }}",
+          "expr": "time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"}",
+          "legendFormat": "Возраст heartbeat",
           "instant": true,
           "range": false,
           "refId": "A"
@@ -496,7 +569,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 47
+        "y": 55
       },
       "collapsed": true,
       "panels": [
@@ -507,7 +580,7 @@
             "h": 12,
             "w": 24,
             "x": 0,
-            "y": 39
+            "y": 47
           },
           "datasource": {
             "type": "loki",
@@ -537,6 +610,37 @@
     "app",
     "runtime"
   ],
+  "templating": {
+    "list": [
+      {
+        "current": {
+          "selected": false,
+          "text": "",
+          "value": ""
+        },
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "definition": "label_values(projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\"}, exported_instance)",
+        "hide": 0,
+        "includeAll": false,
+        "label": "Экземпляр API",
+        "multi": false,
+        "name": "instance",
+        "options": [],
+        "query": {
+          "query": "label_values(projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\"}, exported_instance)",
+          "refId": "StandardVariableQuery"
+        },
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 1,
+        "type": "query"
+      }
+    ]
+  },
   "time": {
     "from": "now-30m",
     "to": "now"

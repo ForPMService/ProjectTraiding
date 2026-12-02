@@ -172,12 +172,12 @@
     {
       "type": "stat",
       "title": "Доля запросов дольше 2,5 с",
-      "description": "Доля запросов, не уложившихся в границу корзины 2500 мс. Граница выбрана из набора по умолчанию OpenTelemetry: 1000 и 2500 — соседние значения, промежуточных корзин нет",
+      "description": "Доля запросов дольше 2,5 с по границе le=2500.0. Ноль показывается только при наличии запросов и самой границы корзины; при пустом окне или отсутствующей границе данных нет.",
       "gridPos": { "h": 4, "w": 6, "x": 12, "y": 26 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {
-          "expr": "1 - (sum(rate(moex_http_request_duration_milliseconds_bucket{le=\"2500\"}[$__rate_interval])) / sum(rate(moex_http_request_duration_milliseconds_count[$__rate_interval])))",
+          "expr": "(1 - sum(rate(moex_http_request_duration_milliseconds_bucket{le=\"2500.0\"}[$__rate_interval])) / sum(rate(moex_http_request_duration_milliseconds_count[$__rate_interval]))) and (sum(rate(moex_http_request_duration_milliseconds_count[$__rate_interval])) > 0)",
           "legendFormat": "медленнее 2,5 с",
           "refId": "A"
         }
