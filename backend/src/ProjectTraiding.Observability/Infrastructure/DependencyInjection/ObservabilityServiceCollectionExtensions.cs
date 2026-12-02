@@ -101,7 +101,7 @@ public static class ObservabilityServiceCollectionExtensions
                     .AddRuntimeInstrumentation()
                     .AddOtlpExporter((_, metricReaderOptions) =>
                     {
-                        metricReaderOptions.PeriodicExportingMetricReaderOptions.ExportIntervalMilliseconds = 5_000;
+                        metricReaderOptions.PeriodicExportingMetricReaderOptions.ExportIntervalMilliseconds = 30_000;
                     });
             });
 

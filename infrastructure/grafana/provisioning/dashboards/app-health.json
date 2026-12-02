@@ -32,7 +32,7 @@
       },
       "targets": [
         {
-          "expr": "dotnet_process_memory_working_set_bytes{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"} and on (exported_instance) (time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"} < 30)",
+          "expr": "dotnet_process_memory_working_set_bytes{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"} and on (exported_instance) (time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"} < 90)",
           "legendFormat": "Память API",
           "refId": "A"
         }
@@ -61,7 +61,7 @@
       },
       "targets": [
         {
-          "expr": "sum by (exported_instance) (rate(dotnet_process_cpu_time_seconds_total{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"}[$__rate_interval])) and on (exported_instance) (time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"} < 30)",
+          "expr": "sum by (exported_instance) (rate(dotnet_process_cpu_time_seconds_total{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"}[$__rate_interval])) and on (exported_instance) (time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"} < 90)",
           "legendFormat": "CPU API",
           "refId": "A"
         }
@@ -197,7 +197,7 @@
       },
       "targets": [
         {
-          "expr": "sum by (exported_instance) (dotnet_gc_last_collection_heap_size_bytes{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"}) and on (exported_instance) (time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"} < 30)",
+          "expr": "sum by (exported_instance) (dotnet_gc_last_collection_heap_size_bytes{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"}) and on (exported_instance) (time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"} < 90)",
           "legendFormat": "Управляемая куча API",
           "instant": true,
           "range": false,
@@ -250,7 +250,7 @@
       },
       "targets": [
         {
-          "expr": "dotnet_thread_pool_thread_count{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"} and on (exported_instance) (time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"} < 30)",
+          "expr": "dotnet_thread_pool_thread_count{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"} and on (exported_instance) (time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"} < 90)",
           "legendFormat": "Потоки ThreadPool",
           "instant": true,
           "range": false,
@@ -286,7 +286,7 @@
       },
       "targets": [
         {
-          "expr": "dotnet_thread_pool_queue_length{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"} and on (exported_instance) (time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"} < 30)",
+          "expr": "dotnet_thread_pool_queue_length{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"} and on (exported_instance) (time() - projecttraiding_app_heartbeat_time_seconds{exported_job=\"ProjectTraiding.Api\",exported_instance=\"$instance\"} < 90)",
           "legendFormat": "Очередь ThreadPool",
           "instant": true,
           "range": false,
@@ -603,7 +603,7 @@
       ]
     }
   ],
-  "refresh": "5s",
+  "refresh": "30s",
   "schemaVersion": 39,
   "tags": [
     "projecttraiding",

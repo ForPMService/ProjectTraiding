@@ -468,7 +468,7 @@
       }
     }
   ],
-  "refresh": "5s",
+  "refresh": "30s",
   "schemaVersion": 39,
   "tags": ["projecttraiding", "moex", "data-loads"],
   "time": { "from": "now-1h", "to": "now" },
