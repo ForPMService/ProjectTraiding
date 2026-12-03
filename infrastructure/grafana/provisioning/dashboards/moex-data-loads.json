@@ -131,14 +131,6 @@
           "refId": "A"
         }
       ],
-      "transformations": [
-        {
-          "id": "prepareTimeSeries",
-          "options": {
-            "format": "multi"
-          }
-        }
-      ],
       "fieldConfig": { "defaults": { "unit": "s", "min": 0 }, "overrides": [] },
       "options": { "tooltip": { "mode": "multi" } }
     },
@@ -154,6 +146,14 @@
           "legendFormat": "{{load_outcome}} · {{load_kind}} · {{load_market}}",
           "queryType": "instant",
           "refId": "A"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "prepareTimeSeries",
+          "options": {
+            "format": "multi"
+          }
         }
       ],
       "fieldConfig": {  "defaults": {
@@ -186,14 +186,6 @@
           "refId": "A"
         }
       ],
-      "transformations": [
-        {
-          "id": "prepareTimeSeries",
-          "options": {
-            "format": "multi"
-          }
-        }
-      ],
       "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "min": 0, "color": { "mode": "fixed", "fixedColor": "blue" } }, "overrides": [] },
       "options": { "reduceOptions": { "calcs": ["lastNotNull"] } }
     },
@@ -209,6 +201,14 @@
           "legendFormat": "{{load_kind}} · {{load_market}}",
           "queryType": "instant",
           "refId": "A"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "prepareTimeSeries",
+          "options": {
+            "format": "multi"
+          }
         }
       ],
       "fieldConfig": { "defaults": {
@@ -413,10 +413,9 @@
           ] }
         ]
       },
-      "options": {  "reduceOptions": {
+      "options": {    "reduceOptions": {
           "calcs": ["lastNotNull"]
-        },
-        "textMode": "value_and_name" }
+        } }
     },
     {
       "type": "row",
