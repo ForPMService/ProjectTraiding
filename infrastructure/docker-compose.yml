@@ -142,7 +142,42 @@ services:
       timeout: 5s
       retries: 10
 
+  kdbx:
+    image: portal.dl.kx.com/kdbx-q:5.0.20261023-rocky9-r1
+    logging: *default-logging
+    container_name: projecttraiding-kdbx
+    restart: unless-stopped
+    profiles: [kdbx]
+    command: ["q", "-p", "5010", "-q"]
+    ports:
+      - "127.0.0.1:5010:5010"
+    volumes:
+      - type: bind
+        source: ${KDBX_LICENSE_PATH:-./secrets/kc.lic}
+        target: /run/secrets/kx/kc.lic
+        read_only: true
+        bind:
+          create_host_path: false
+      - kdbxdata:/data
   
+  kdbx-dashboards:
+    image: portal.dl.kx.com/kdbx-q-dashboards:5.0.20261023-dash2.26.0-rocky9-r1
+    container_name: projecttraiding-kdbx-dashboards
+    logging: *default-logging
+    restart: unless-stopped
+    profiles: [dashboards]
+    working_dir: /opt/kx/dashboards
+    command: ["q", "dash.q", "-p", "10001", "-u", "1"]
+    ports:
+      - "127.0.0.1:10001:10001"
+    volumes:
+      - type: bind
+        source: ${KDBX_LICENSE_PATH:-./secrets/kc.lic}
+        target: /run/secrets/kx/kc.lic
+        read_only: true
+        bind:
+          create_host_path: false
+      - kdbxdashboardsdata:/opt/kx/dashboards/data
 
 volumes:
   pgdata:
@@ -151,3 +186,5 @@ volumes:
   tempodata:
   grafanadata:
   clickhousedata:
+  kdbxdata:
+  kdbxdashboardsdata:
