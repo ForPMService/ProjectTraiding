@@ -82,6 +82,14 @@
           "refId": "C"
         }
       ],
+      "transformations": [
+        {
+          "id": "prepareTimeSeries",
+          "options": {
+            "format": "multi"
+          }
+        }
+      ],
       "fieldConfig": {
         "defaults": { "unit": "short", "decimals": 0, "min": 0, "color": { "mode": "fixed", "fixedColor": "blue" } },
         "overrides": [
@@ -123,6 +131,14 @@
           "refId": "A"
         }
       ],
+      "transformations": [
+        {
+          "id": "prepareTimeSeries",
+          "options": {
+            "format": "multi"
+          }
+        }
+      ],
       "fieldConfig": { "defaults": { "unit": "s", "min": 0 }, "overrides": [] },
       "options": { "tooltip": { "mode": "multi" } }
     },
@@ -140,8 +156,21 @@
           "refId": "A"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "min": 0, "color": { "mode": "fixed", "fixedColor": "blue" } }, "overrides": [] },
-      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } }
+      "fieldConfig": {  "defaults": {
+        "unit": "short",
+        "decimals": 0,
+        "min": 0,
+        "displayName": "${__field.labels.load_outcome} · ${__field.labels.load_kind} · ${__field.labels.load_market}",
+        "color": {
+          "mode": "fixed",
+          "fixedColor": "blue"
+        }
+      },
+      "overrides": [] },
+      "options": { "reduceOptions": {
+          "calcs": ["lastNotNull"]
+        },
+        "textMode": "value_and_name" }
     },
     {
       "type": "stat",
@@ -155,6 +184,14 @@
           "instant": true,
           "range": false,
           "refId": "A"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "prepareTimeSeries",
+          "options": {
+            "format": "multi"
+          }
         }
       ],
       "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "min": 0, "color": { "mode": "fixed", "fixedColor": "blue" } }, "overrides": [] },
@@ -174,8 +211,27 @@
           "refId": "A"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "min": 0, "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 1 } ] } }, "overrides": [] },
-      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } }
+      "fieldConfig": { "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "displayName": "${__field.labels.load_kind} · ${__field.labels.load_market}",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        },
+        "overrides": [] },
+      "options": { "reduceOptions": {
+          "calcs": ["lastNotNull"]
+        },
+        "textMode": "value_and_name" }
     },
     {
       "type": "row",
@@ -357,7 +413,10 @@
           ] }
         ]
       },
-      "options": { "reduceOptions": { "calcs": ["lastNotNull"] } }
+      "options": {  "reduceOptions": {
+          "calcs": ["lastNotNull"]
+        },
+        "textMode": "value_and_name" }
     },
     {
       "type": "row",
