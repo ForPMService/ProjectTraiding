@@ -66,6 +66,24 @@ public static class MoexHttpClientRegistration
                 endpoints.CertificateRevocationPolicy);
         });
 
+        services.AddKeyedSingleton<HttpMessageInvoker>(
+            "MoexWebSocket",
+            static (sp, _) =>
+            {
+                MoexCertificateTrust trust =
+                    sp.GetRequiredService<MoexCertificateTrust>();
+
+                SocketsHttpHandler handler = new()
+                {
+                    SslOptions = new SslClientAuthenticationOptions
+                    {
+                        CertificateChainPolicy = trust.CreateChainPolicy(),
+                    },
+                };
+
+                return new HttpMessageInvoker(handler, disposeHandler: true);
+            });
+
         services.AddSingleton<MoexHttpClient>();
 
         RegisterClient(services, MoexHttpClientNames.History);

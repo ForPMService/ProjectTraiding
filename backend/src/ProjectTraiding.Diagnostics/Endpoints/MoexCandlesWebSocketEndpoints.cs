@@ -375,6 +375,7 @@ public static partial class MoexCandlesWebSocketEndpoints
     private static async Task StreamCandlesEventsAsync(
         HttpContext context,
         IConfiguration configuration,
+        [FromKeyedServices("MoexWebSocket")] HttpMessageInvoker invoker,
         ILogger<MoexCandlesDiagnosticLoggerCategory> logger,
         CancellationToken cancellationToken)
     {
@@ -413,7 +414,10 @@ public static partial class MoexCandlesWebSocketEndpoints
                 new MoexCandlesSseEvent("auth_mode", DateTimeOffset.UtcNow, Details: usePassport ? "Passport" : "DEMO"),
                 cancellationToken);
             await WriteEventAsync(context, new MoexCandlesSseEvent("connecting", DateTimeOffset.UtcNow, Details: WebSocketUrl), cancellationToken);
-            await webSocket.ConnectAsync(new Uri(WebSocketUrl), connectCancellation.Token);
+            await webSocket.ConnectAsync(
+                new Uri(WebSocketUrl),
+                invoker,
+                connectCancellation.Token);
             connectTimeout.CancelAfter(Timeout.InfiniteTimeSpan);
             await WriteEventAsync(context, new MoexCandlesSseEvent("websocket_connected", DateTimeOffset.UtcNow), cancellationToken);
 
