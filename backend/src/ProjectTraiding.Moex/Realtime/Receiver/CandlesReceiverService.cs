@@ -142,13 +142,21 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
             bool hasLastBegin = state.LastBeginByInterval.TryGetValue(
                 interval, out DateTime lastBegin);
             DateTime? lastBeginForWindow = hasLastBegin ? lastBegin : null;
-            /*
-            DateTime from = RequestWindowStart(interval, now, lastBeginForWindow);
+            DateTime from = hasLastBegin
+                ? lastBegin
+                : interval switch
+                {
+                    1 => new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, 0),
+                    10 => new DateTime(
+                        now.Year, now.Month, now.Day, now.Hour, now.Minute / 10 * 10, 0),
+                    60 => new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0),
+                    24 => now.Date,
+                    _ => throw new InvalidOperationException(
+                        $"Неизвестный интервал свечей приёма: {interval}."),
+                };
+            DateTime till = now.Date.AddDays(1).AddSeconds(-1);
             Dictionary<string, string> queryParams =
-                MoexRequestBuilder.CreateRealtimeCandlesQuery(from, now, interval);
-            */
-            Dictionary<string, string> queryParams =
-                MoexRequestBuilder.CreateRealtimeLatestCandlesQuery(now, interval);
+                MoexRequestBuilder.CreateRealtimeCandlesQuery(from, till, interval);
             MoexOperationTags operationTags = new MoexOperationTags(
                 MoexLogSources.RealtimeRest,
                 MoexOperations.RealtimeCandlesPoll,
@@ -249,25 +257,6 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                 state.LastConfirmedMarketTime = confirmedTime;
             }
         }
-
-        /*
-        private static DateTime RequestWindowStart(int interval, DateTime now, DateTime? lastBegin)
-        {
-            return interval switch
-            {
-                1 => now.AddMinutes(-3),
-                10 => now.AddMinutes(-30),
-                60 => now.AddHours(-3),
-                // Курсор уменьшает каждое последующее окно до актуального периода. Холодный старт
-                // и длительные выходные сохраняют запас в 14 календарных дней.
-                24 => lastBegin is not null && lastBegin.Value > now.Date.AddDays(-14)
-                    ? lastBegin.Value
-                    : now.Date.AddDays(-14),
-                _ => throw new InvalidOperationException(
-                    $"Неизвестный интервал свечей приёма: {interval}."),
-            };
-        }
-        */
 
         protected override void LogInstrumentPreparationFailed(Exception exception, string secid)
             => MoexRealtimeReceiverLogMessages.CandlesInstrumentPreparationFailed(

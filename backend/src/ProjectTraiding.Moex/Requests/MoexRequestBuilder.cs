@@ -194,7 +194,6 @@ public static class MoexRequestBuilder
         return query;
     }
 
-    /*
     /// <summary>
     /// Формирует параметры realtime-свечей с точностью до секунды и проверяет границы окна.
     /// </summary>
@@ -218,24 +217,6 @@ public static class MoexRequestBuilder
             till.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
             interval,
             MoexColumnSets.CandlesColumnsParam);
-    }
-    */
-
-    /// <summary>
-    /// Формирует запрос realtime-свечей за текущую московскую дату с обратным порядком строк.
-    /// </summary>
-    public static Dictionary<string, string> CreateRealtimeLatestCandlesQuery(
-        DateTime moscowNow,
-        int interval)
-    {
-        string date = moscowNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        Dictionary<string, string> query = CreateCandlesQuery(
-            date,
-            date,
-            interval,
-            MoexColumnSets.CandlesColumnsParam);
-        query["iss.reverse"] = "1";
-        return query;
     }
 
     /// <summary>
