@@ -142,9 +142,13 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
             bool hasLastBegin = state.LastBeginByInterval.TryGetValue(
                 interval, out DateTime lastBegin);
             DateTime? lastBeginForWindow = hasLastBegin ? lastBegin : null;
+            /*
             DateTime from = RequestWindowStart(interval, now, lastBeginForWindow);
             Dictionary<string, string> queryParams =
                 MoexRequestBuilder.CreateRealtimeCandlesQuery(from, now, interval);
+            */
+            Dictionary<string, string> queryParams =
+                MoexRequestBuilder.CreateRealtimeLatestCandlesQuery(now, interval);
             MoexOperationTags operationTags = new MoexOperationTags(
                 MoexLogSources.RealtimeRest,
                 MoexOperations.RealtimeCandlesPoll,
@@ -192,7 +196,7 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
             {
                 string method = MoexRequestBuilder.CreateMarketMethod(state.Market, secid, "candles");
                 await pageReader.ReadPagesAsync(
-                    method, queryParams, "candles", MoexColumnSets.Candles, PaginationKind.FixedPage,
+                    method, queryParams, "candles", MoexColumnSets.Candles, PaginationKind.None,
                     dayRange: null, secid, operationTags, writer, candleWriter: null,
                     lastBeginForWindow, ingestPriority: 0, readState,
                     afterPage: AfterPage, commitCt, _instrumentFetchTimeout);
@@ -246,6 +250,7 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
             }
         }
 
+        /*
         private static DateTime RequestWindowStart(int interval, DateTime now, DateTime? lastBegin)
         {
             return interval switch
@@ -262,6 +267,7 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
                     $"Неизвестный интервал свечей приёма: {interval}."),
             };
         }
+        */
 
         protected override void LogInstrumentPreparationFailed(Exception exception, string secid)
             => MoexRealtimeReceiverLogMessages.CandlesInstrumentPreparationFailed(
