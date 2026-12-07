@@ -197,9 +197,12 @@ public static class MoexSeriesRegistry
         ObStatsStock, ObStatsFutures,
         OrderStatsStock, MegaAlertsStock,
         MegaAlertsFutures, Futoi,
-        CandlesStock1m, CandlesStock10m,
+        // Временно отключено по решению от 07.12.2026. Реализацию не удалять. Вернуться к оценке применимости на этапе разработки торговых признаков.
+        CandlesStock1m,
+        // CandlesStock10m,
         CandlesStock1h, CandlesStock1d,
-        CandlesFutures1m, CandlesFutures10m,
+        CandlesFutures1m,
+        // CandlesFutures10m,
         CandlesFutures1h, CandlesFutures1d,
     ];
 

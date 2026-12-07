@@ -71,7 +71,7 @@ namespace ProjectTraiding.Management.Validation
                 if (candleInterval is null)
                     result.Errors.Add("candle_interval обязателен для candles");
                 else if (!MoexDomainRules.IsCandleInterval(candleInterval))
-                    result.Errors.Add("candle_interval должен быть 1, 10, 60 или 24");
+                    result.Errors.Add("candle_interval должен быть 1, 60 или 24");
             }
             else if (candleInterval is not null)
             {

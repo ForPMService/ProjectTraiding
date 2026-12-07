@@ -30,6 +30,7 @@ namespace ProjectTraiding.Moex.Infrastructure.DependencyInjection
             int candlesBatchSize = configuration.GetValue<int>(
                 "ClickHouse:CandlesBatchSize", 10_000);
 
+            /* Временно отключено по решению от 07.12.2026. Реализацию не удалять. Вернуться к оценке применимости на этапе разработки торговых признаков.
             services.AddHostedService(sp =>
             {
                 MoexRealtimeOptions opt = sp.GetRequiredService<IOptions<MoexRealtimeOptions>>().Value;
@@ -49,6 +50,7 @@ namespace ProjectTraiding.Moex.Infrastructure.DependencyInjection
                     sp.GetRequiredService<ILogger<OrderbookReceiverService>>(),
                     series, opt.RealtimeStalePollIntervals);
             });
+            */
 
             services.AddHostedService(sp =>
             {

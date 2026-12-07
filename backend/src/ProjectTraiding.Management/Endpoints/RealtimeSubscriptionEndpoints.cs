@@ -24,6 +24,7 @@ namespace ProjectTraiding.Management.Endpoints
 
         public static IEndpointRouteBuilder MapRealtimeSubscriptionEndpoints(this IEndpointRouteBuilder routes)
         {
+            /* Временно отключено по решению от 07.12.2026. Реализацию не удалять. Вернуться к оценке применимости на этапе разработки торговых признаков.
             routes.MapGet("/management/realtime-subscriptions/{secid}/trades/enable", async (
                 string secid,
                 RealtimeSubscriptionWriter writer,
@@ -39,6 +40,7 @@ namespace ProjectTraiding.Management.Endpoints
                     "trades",
                     enabled: true,
                     ct));
+            */
 
             routes.MapGet("/management/realtime-subscriptions/{secid}/trades/disable", async (
                 string secid,
@@ -56,6 +58,7 @@ namespace ProjectTraiding.Management.Endpoints
                     enabled: false,
                     ct));
 
+            /* Временно отключено по решению от 07.12.2026. Реализацию не удалять. Вернуться к оценке применимости на этапе разработки торговых признаков.
             routes.MapGet("/management/realtime-subscriptions/{secid}/orderbook/enable", async (
                 string secid,
                 RealtimeSubscriptionWriter writer,
@@ -71,6 +74,7 @@ namespace ProjectTraiding.Management.Endpoints
                     "orderbook",
                     enabled: true,
                     ct));
+            */
 
             routes.MapGet("/management/realtime-subscriptions/{secid}/orderbook/disable", async (
                 string secid,

@@ -102,16 +102,18 @@ namespace ProjectTraiding.Moex.StorageBase.Postgres
                        now()
                 FROM moex_instruments instrument
                 JOIN (VALUES
-                    ('stock',   'trades',      NULL::int),
-                    ('stock',   'orderbook',   NULL::int),
+                    -- Временно отключено по решению от 07.12.2026. Реализацию не удалять. Вернуться к оценке применимости на этапе разработки торговых признаков.
+                    -- ('stock',   'trades',      NULL::int),
+                    -- ('stock',   'orderbook',   NULL::int),
                     ('stock',   'candles',     1),
                     ('stock',   'tradestats',  NULL::int),
                     ('stock',   'obstats',     NULL::int),
                     ('stock',   'orderstats',  NULL::int),
                     ('stock',   'mega_alerts', NULL::int),
                     ('stock',   'hi2',         NULL::int),
-                    ('futures', 'trades',      NULL::int),
-                    ('futures', 'orderbook',   NULL::int),
+                    -- Временно отключено по решению от 07.12.2026. Реализацию не удалять. Вернуться к оценке применимости на этапе разработки торговых признаков.
+                    -- ('futures', 'trades',      NULL::int),
+                    -- ('futures', 'orderbook',   NULL::int),
                     ('futures', 'candles',     1),
                     ('futures', 'tradestats',  NULL::int),
                     ('futures', 'obstats',     NULL::int),

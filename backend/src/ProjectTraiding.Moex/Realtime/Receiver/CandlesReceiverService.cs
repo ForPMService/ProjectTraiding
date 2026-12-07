@@ -34,7 +34,8 @@ namespace ProjectTraiding.Moex.Realtime.Receiver
 
         protected override TimeSpan StalePollThreshold => _stalePollThreshold;
 
-        private static readonly int[] CandleIntervals = [1, 10, 60, 24];
+        // Временно отключено по решению от 07.12.2026. Реализацию не удалять. Вернуться к оценке применимости на этапе разработки торговых признаков.
+        private static readonly int[] CandleIntervals = [1, /* 10, */ 60, 24];
 
         // Формат строки приёма задан CandleRow и проверенной схемой moex_candles_*.
         private readonly ILogger<CandlesReceiverService> _logger;

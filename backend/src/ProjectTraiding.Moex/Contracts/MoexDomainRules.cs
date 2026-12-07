@@ -10,7 +10,8 @@ namespace ProjectTraiding.Moex.Contracts
         private static readonly string[] MarketValues = ["stock", "futures"];
         private static readonly string[] DataKindValues =
             ["candles", "tradestats", "obstats", "orderstats", "futoi", "hi2", "mega_alerts"];
-        private static readonly int[] CandleIntervalValues = [1, 10, 60, 24];
+        // Временно отключено по решению от 07.12.2026. Реализацию не удалять. Вернуться к оценке применимости на этапе разработки торговых признаков.
+        private static readonly int[] CandleIntervalValues = [1, /* 10, */ 60, 24];
 
         public static IReadOnlyList<string> Markets => MarketValues;
         public static IReadOnlyList<string> DataKinds => DataKindValues;
@@ -39,7 +40,8 @@ namespace ProjectTraiding.Moex.Contracts
 
         public static bool RequiresCandleInterval(string? dataKind) => dataKind == "candles";
 
+        // Временно отключено по решению от 07.12.2026. Реализацию не удалять. Вернуться к оценке применимости на этапе разработки торговых признаков.
         public static bool IsCandleInterval(int? candleInterval) =>
-            candleInterval is 1 or 10 or 60 or 24;
+            candleInterval is 1 /* or 10 */ or 60 or 24;
     }
 }
