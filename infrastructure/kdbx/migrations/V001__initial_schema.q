@@ -23,21 +23,21 @@
 
 / Правила физического хранения:
 / - Один процесс q, общий домен sym в корне базы; .Q.en будет использована на шаге 1.3.
-/ - Сегментация: par.txt и явно выбранный сегмент инструмента; date — ВИРТУАЛЬНЫЙ столбец.
-/   <корень-сегментов>/<безопасный-secid>/<YYYY.MM.DD>/<таблица>/ (par.txt содержит пути к корням инструментов).
-/   Выбирать раздел по secid и московской календарной дате eventTimeColumn, а не по ingested_at.
-/   Не использовать стандартное распределение дат по сегментам через .Q.par.
-/ - Splayed: <корень-базы>/<таблица>/, без физической или виртуальной даты раздела.
-/ - Временные метки хранятся в UTC; partitionDateZone определяет только календарную дату раздела.
+/ - Сегментация: par.txt и явно выбранный сегмент инструмента; month — ВИРТУАЛЬНЫЙ столбец.
+/   <корень-сегментов>/<безопасный-secid>/<YYYY.MM>/<таблица>/ (par.txt содержит пути к корням инструментов).
+/   Выбирать раздел по secid и московскому календарному месяцу eventTimeColumn, а не по ingested_at.
+/   Не использовать стандартное распределение разделов по сегментам через .Q.par.
+/ - Splayed: <корень-базы>/<таблица>/, без физического или виртуального месяца раздела.
+/ - Временные метки хранятся в UTC; partitionDateZone определяет календарный месяц раздела.
 / - Нативные столбцы без сжатия; отложенное отображение файлов mmap, без .Q.MAP[], .Q.bv/.Q.bvi.
 / - Без индексов u#/g#. Атрибуты s#/p# применять только после проверки фактического порядка;
-/   s# относится к отдельной физической части инструмента и даты, а не ко всей логической таблице.
+/   s# относится к отдельной физической части инструмента и месяца, а не ко всей логической таблице.
 / - Начальный режим: -g 0, без дополнительных вычислительных потоков (init/compose, НЕ в этом файле).
-/ - Новые инструменты и даты требуют создания разделов, а не структурных миграций.
+/ - Новые инструменты и месяцы требуют создания разделов, а не структурных миграций.
 / - При одинаковой версии свечи новая корректировка может заменить старую (предложение);
 /   идентичная строка не меняет данные. Равный ingested_at при разных строках — конфликт.
 / - При исторической перезагрузке удаляется только запрошенный диапазон secid и времени;
-/   не вся таблица. Алгоритмы удаления и разрешения конфликтов относятся к следующим шагам.
+/   не вся таблица или месяц при запросе части месяца. Алгоритмы удаления и разрешения конфликтов относятся к следующим шагам.
 / - Не включать автоматическое применение миграций при обычном запуске сервера.
 
 / KX: https://code.kx.com/kdb-x/how_to/basics/data_structures/tables.html
@@ -86,7 +86,7 @@ tableDefinition:{[columnTypes;logicalKey;versionColumn;storageMode;sourceColumnC
  textCols:(key columnTypes)[where "*"=value columnTypes];
  versionRule:$[versionColumn=`ingest_priority;`max_priority_equal_correction_proposed;`max_ingested_at_equal_conflict];
  `template`logicalKey`versionColumn`storageMode`segmentColumn`partitionColumn`eventTimeColumn`sortColumns`attributeColumn`attributeKind`sourceColumnCount`nullableTextColumns`versionRule`deleteRule!
- (template;logicalKey;versionColumn;storageMode;$[segmented;`secid;`];$[segmented;`date;`];eventTime;sortCols;attrCol;attrKind;sourceColumnCount;textCols;versionRule;`secid_market_time_range)
+ (template;logicalKey;versionColumn;storageMode;$[segmented;`secid;`];$[segmented;`month;`];eventTime;sortCols;attrCol;attrKind;sourceColumnCount;textCols;versionRule;`secid_market_time_range)
  };
 
 definitions:(`symbol$())!();

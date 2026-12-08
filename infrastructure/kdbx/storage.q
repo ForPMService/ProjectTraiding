@@ -104,7 +104,7 @@ segmentName:{[sec]
  `$"~",raze flip (hex[v div 16];hex[v mod 16])
  };
 
-/ Дата раздела задаётся явным q date. Не вычислять её из момента записи или имени файла.
+/ Московская календарная дата события: не вычислять её из момента записи или имени файла.
 / Для текущей истории МОЕХ (с 2021 года) Москва = UTC+03:00. Проверка нижней границы
 / исключает молчаливое применение этого смещения к старым периодам с другой зоной.
 marketDate:{[stamp]
@@ -114,14 +114,25 @@ marketDate:{[stamp]
  "d"$stamp+0D03:00:00.000000000
  };
 
-/ Физический путь для одной таблицы. sec/date обязательны только для segmented.
-/ Никаких .Q.par: штатная маршрутизация распределяет даты, а нам необходим secid.
-tableDir:{[vol;name;sec;day]
+/ Месяц раздела определяется по исходному UTC eventTimeColumn, а не по ingested_at.
+marketMonth:{[stamp] "m"$marketDate stamp};
+
+/ q month в API (2026.12m), имя каталога строго YYYY.MM без суффикса m.
+monthName:{[mth]
+ must[-13h=type mth;"KDB-X: partition month must be a month atom"];
+ must[(not null mth) and (mth>=2021.01m) and mth<0Wm;"KDB-X: invalid partition month"];
+ txt:string mth;
+ if["m"=last txt;txt:-1 _ txt];
+ must[7=count txt;"KDB-X: invalid month directory name"];
+ `$txt
+ };
+
+/ Физический путь для одной таблицы. sec/month обязательны только для segmented.
+/ Никаких .Q.par: штатная маршрутизация распределяет разделы, а нам необходим secid.
+tableDir:{[vol;name;sec;mth]
  must[name in key definitions;"KDB-X: unknown table: ",string name];
  if[name in commonTables;:.Q.dd[dbDir vol;name]];
- must[-14h=type day;"KDB-X: partition date must be a date atom"];
- must[(not null day) and (day>=2021.01.01) and day<0Wd;"KDB-X: invalid partition date"];
- .Q.dd[.Q.dd[.Q.dd[segmentDir vol;segmentName sec];day];name]
+ .Q.dd[.Q.dd[.Q.dd[segmentDir vol;segmentName sec];monthName mth];name]
  };
 
 / Тип физического столбца: symbol -> enum домена sym (20h); текст -> anymap (77h).
@@ -198,7 +209,7 @@ createEmptyTable:{[dir;name]
  dir
  };
 
-/ Восемь таблиц одной даты создаются как неделимый комплект, в том числе пустые таблицы
+/ Восемь таблиц одного месяца создаются как неделимый комплект, в том числе пустые таблицы
 / неподходящего рынка. Это сохраняет единый логический набор без .Q.bv/.Q.bvi и .Q.chk.
 checkPartDirs:{[part]
  must[isDir part;"KDB-X: partition directory missing: ",pathText part];
@@ -250,18 +261,18 @@ writePar:{[vol;roots]
  p
  };
 
-/ Создать часть для инструмента и даты. Это операция хранения (НЕ миграция схемы).
+/ Создать часть для инструмента и месяца. Это операция хранения (НЕ миграция схемы).
 / Путь получен только из параметров, декларации и проверенного корня активной базы.
 / Уже существующая часть возвращается без переписи/сортировки/полной проверки столбцов.
 / При ошибке ready остаётся 0b: продолжать работу через этот API нельзя до проверки.
 / После успешной новой части вызвать .ptdb.refreshDb[] (можно один раз после группы).
-ensurePart:{[sec;day]
+ensurePart:{[sec;mth]
  must[ready;"KDB-X: database is not ready"];
  vol:activeVolume;
- / tableDir проверяет тип даты и имя, даже если на диске уже есть нужная часть.
- tableDir[vol;first segmentedTables;sec;day];
+ / Проверяем имя инструмента и месяц, даже если на диске уже есть нужная часть.
+ partName:monthName mth;
  seg:.Q.dd[segmentDir vol;segmentName sec];
- part:.Q.dd[seg;day];
+ part:.Q.dd[seg;partName];
  newSegment:not pathExists seg;
  .ptdb.ready::0b;
  if[not newSegment;
@@ -275,12 +286,12 @@ ensurePart:{[sec;day]
   / Публикуем весь новый инструмент одним mv, затем регистрируем его в par.txt.
   roots:checkSegments vol;
   makeDir staging;
-  createPartFiles .Q.dd[staging;day];
+  createPartFiles .Q.dd[staging;partName];
   publishNew[staging;seg];
   writePar[vol;roots,enlist seg];
   .ptdb.visibleSegments::roots,enlist seg];
  if[not newSegment;
-  / Новый день уже известного инструмента: атомарно публикуем каталог даты целиком.
+  / Новый месяц уже известного инструмента: атомарно публикуем каталог месяца целиком.
   createPartFiles staging;
   publishNew[staging;part]];
  checkPartDirs part;
@@ -298,11 +309,11 @@ checkCommon:{[db;emptyRequired]
 checkSegment:{[seg;deep]
  names:key seg;
  must[0<count names;"KDB-X: empty registered segment: ",pathText seg];
- ds:{"D"$string x} each names;
- must[all (not null ds) and (ds>=2021.01.01) and ds<0Wd;"KDB-X: invalid partition date in segment: ",pathText seg];
- must[names~`$string each ds;"KDB-X: invalid date directory: ",pathText seg];
- / При обычном открытии проверяем последний день каждого инструмента полностью.
- selected:$[deep;names;enlist `$string max ds];
+ ms:{"M"$string x} each names;
+ must[all (not null ms) and (ms>=2021.01m) and ms<0Wm;"KDB-X: invalid partition month in segment: ",pathText seg];
+ must[names~monthName each ms;"KDB-X: invalid month directory: ",pathText seg];
+ / При обычном открытии проверяем последний месяц каждого инструмента полностью.
+ selected:$[deep;names;enlist monthName max ms];
  {checkPartDirs x;checkTable'[.Q.dd[x;] each segmentedTables;segmentedTables;(count segmentedTables)#0b];1b} each .Q.dd[seg;] each selected;
  1b
  };

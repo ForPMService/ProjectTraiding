@@ -157,7 +157,7 @@ probeNullableText:{[vol]
 
 / Структурная инициализация V001. Сначала семь общих таблиц и sym во временном корне.
 / Разделы инструментов не создаём заранее; par.txt появляется при первом реальном инструменте.
-/ Нет пустой фиктивной даты, поэтому восемь логических рядов появятся после первой части.
+/ Нет пустого фиктивного месяца, поэтому восемь логических рядов появятся после первой части.
 createInitialDb:{[vol]
  dst:dbDir vol;
  stage:.Q.dd[stageDir vol;`V001];
@@ -215,11 +215,12 @@ applyV001:{[vol;allowCandidate]
 
 / Открыть физическую базу и убедиться, что штатный загрузчик q видит ожидаемые таблицы.
 / На пустом старте физически отсутствующие разделённые ряды не объявляются фиктивно.
-/ При наличии хотя бы одной части нужны все 15 логических рядов; date — виртуальный и
+/ При наличии хотя бы одной части нужны все 15 логических рядов; month — виртуальный и
 / не является одним из 963 физических столбцов V001. Схему берём только из definitions.
 loadVolume:{[vol]
  .Q.lo[dbDir vol;0b;0b];
  segs:checkSegments vol;
+ if[0<count segs;must[`month=.Q.pf;"KDB-X: expected monthly partition domain"]];
  expected:$[0=count segs;commonTables;commonTables,segmentedTables];
  actual:tables `.;
  must[all expected in actual;"KDB-X: expected logical tables missing after .Q.lo"];
@@ -227,7 +228,7 @@ loadVolume:{[vol]
  { [name]
   d:definitions name;
   c:cols d[`template];
-  if[name in segmentedTables;c:`date,c];
+  if[name in segmentedTables;c:d[`partitionColumn],c];
   must[c~cols get name;"KDB-X: logical column order mismatch: ",string name];
   1b
   } each expected;
@@ -256,9 +257,9 @@ openDb:{[vol;allowCandidate]
  s
  };
 
-/ Подключение новых частей. .Q.li пока не включаем: не доказано обнаружение той же даты
+/ Подключение новых частей. .Q.li пока не включаем: не доказано обнаружение того же месяца
 / в другом сегменте, добавление новых par.txt-путей и всех восьми таблиц.
-/ Надёжный исходный эталон — одно .Q.lo после законченной группы ensurePart, не после каждой даты.
+/ Надёжный исходный эталон — одно .Q.lo после законченной группы ensurePart, не после каждого месяца.
 refreshDb:{[]
  must[ready;"KDB-X: database not ready; resolve prior error"];
  if[not topologyDirty;:0b];
@@ -272,7 +273,7 @@ refreshDb:{[]
  1b
  };
 
-/ Нативный DBmaint используется для будущих структурных изменений, НЕ вместо создания даты.
+/ Нативный DBmaint используется для будущих структурных изменений, НЕ вместо создания месяца.
 / 3.0.0 от 04.12.2026 исправляет segmented, добавляет plan и staging. Наш образ от 23.10.2026;
 / доступность и версию модуля нужно подтвердить. Загружаем его только по явной необходимости.
 / Не запускаем автоматически addCol/renameCol/castCol/addTab и не пишем их собственные аналоги.
@@ -292,17 +293,23 @@ statusInfo:{[]
 / 1. PTDB_MODE=manual, PTDB_SCRIPT_ROOT=/opt/projecttraiding/kdbx; загрузить init.q.
 / 2. count .ptdb.definitions / 15; sum {count cols x[`template]} each value .ptdb.definitions / 963.
 / 3. .ptdb.applyV001[`:/tmp/ptdb-check;1b]  / только чистый временный каталог.
+/    Прежняя дневная V001 имеет другую контрольную сумму; для проверки нужен новый каталог,
+/    не менять schemaState старого тома и не переименовывать дневные разделы.
 / 4. .ptdb.openDb[`:/tmp/ptdb-check;1b]
-/ 5. .ptdb.ensurePart[`SBER;2026.12.07]; .ptdb.ensurePart[`VTBR;2026.12.07]
-/ 6. .ptdb.ensurePart[`SBER;2026.12.08]; .ptdb.refreshDb[]
+/ 5. .ptdb.marketMonth 2026.11.30D20:59:59.999999999 2026.11.30D21:00:00.000000000 / 2026.11 2026.12m
+/    .ptdb.ensurePart[`SBER;2026.12m]; .ptdb.ensurePart[`VTBR;2026.12m]
+/ 6. .ptdb.ensurePart[`SBER;2027.01m]; .ptdb.refreshDb[]
+/    .Q.pf / month; .Q.PV / 2026.12 2026.12 2027.01m; .Q.PD / три соответствующих пути.
 / 7. meta moex_candles_1m; count cols moex_candles_1d / 415.
-/    moex_candles_1m имеет ВИРТУАЛЬНУЮ date плюс 15 физических полей.
+/    moex_candles_1m имеет ВИРТУАЛЬНУЮ month плюс 15 физических полей.
 / 8. .ptdb.auditVolume[`:/tmp/ptdb-check;1b]; .ptdb.statusInfo[]
-/ 9. Повторно .ptdb.ensurePart[`SBER;2026.12.07] — тот же путь, без записи.
+/ 9. Повторно .ptdb.ensurePart[`SBER;.ptdb.marketMonth 2026.12.08D12:00:00.000000000]
+/    — тот же путь /segments/SBER/2026.12, без записи.
+/    .ptdb.ensurePart[`SBER;2026.12.08] — ошибка типа, дневной каталог не создаётся.
 / 10. В свежем q manual снова .ptdb.applyV001[`:/tmp/ptdb-check;1b] — без перезаписи;
 /     затем .ptdb.openDb[`:/tmp/ptdb-check;1b]. Проверить партиции и значения после рестарта.
 / 11. Отдельно проверить диапазоны условных типов по реальным данным, совместимость
-/     sorted/parted при дописи и .Q.li с одинаковой датой в разных сегментах.
+/     sorted/parted при дописи и .Q.li с одинаковым месяцем в разных сегментах.
 /     Не считать кандидатные типы утверждёнными до завершения этих проверок.
 / При сбое проверить /tmp/ptdb-check/staging$ и /tmp/ptdb-check/migrations$/schemaState.
 / Не удалять рабочие данные и не менять applying на applied без физической проверки.
