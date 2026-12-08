@@ -1,5 +1,6 @@
 / ProjectTraiding — V001: исходная декларация схемы (шаг 1.2).
-/ Источник: docs/ProjectTraiding_KDB-X_Типы_таблиц_v4.8.1.md, db0333a.
+/ Основа: docs/ProjectTraiding_KDB-X_Типы_таблиц_v4.8.1.md, db0333a.
+/ Актуальный реестр: ProjectTraiding_KDB-X_Типы_таблиц_v4.8.2.md (08.12.2026).
 / 15 логических таблиц; 963 физических столбца (225 исходных, 738 расчётных).
 / Скрипт создаёт в памяти только типизированные ПУСТЫЕ шаблоны и параметры хранения.
 / Не записывает данные на диск, не обновляет журнал миграций и не меняет настройки запуска.
@@ -15,7 +16,10 @@
 / Объём торгов во всех свечных таблицах остаётся float (Float64); без масштабирования и сжатия.
 / Не включены 10m/30m, сырые сделки и стакан, представления *_final и отложенные таблицы CustomFeatures.
 / Без формул, соединений таблиц, сериализации, буферов и алгоритмов записи, удаления и чтения.
-/ Формулы в комментариях — только справочные описания из реестра v4.8.1; скрипт их не выполняет.
+/ Формулы в комментариях — только справочные описания из реестра v4.8.2; скрипт их не выполняет.
+/ OrderStats: все шесть объёмных полей long. Суммы, сложение и вычитание объёмов — long;
+/ деление — float, результат отношения — real по условию R. Другие потенциально переполняющиеся
+/ целочисленные суммы и произведения также считать после приведения к long.
 
 / Правила физического хранения:
 / - Один процесс q, общий домен sym в корне базы; .Q.en будет использована на шаге 1.3.
@@ -44,7 +48,7 @@
 \d .ptdb
 
 schemaVersion:1;
-registryVersion:"4.8.1";
+registryVersion:"4.8.2";
 validationPending:1b;
 partitionDateZone:"Europe/Moscow";
 symbolDomain:`sym;
@@ -795,6 +799,8 @@ definitions[`moex_candles_1h]:tableDefinition[
   /   Смысл: Насколько доступная глубина изменилась в сравнении с собственной историей инструмента. Глубина акций и
   /   фьючерсов имеет разные определения, не сравнивается напрямую.
   (`closing_best_level_order_book_imbalance`relative_order_book_depth_at_time_20d!"ee"),
+  / OrderStats: все промежуточные суммы, сложение и вычитание объёмов — long; деление — float.
+  / Храним итоговые отношения в real после проверки R и NULL.
   / order_placement_volume_imbalance — Дисбаланс выставленных заявок
   /   Расчёт: `(sum(put_vol_b)−sum(put_vol_s))/(sum(put_vol_b)+sum(put_vol_s))`.
   /   Пример из реестра: +0,42
@@ -1290,6 +1296,8 @@ definitions[`moex_candles_4h]:tableDefinition[
   /   `median(D_i)/median(D_H4)` по 20 предыдущим сопоставимым дням, D_H4 — медиана того же слота.
   /   Пример из реестра: 0,75
   /   Смысл: Доступная глубина относительно собственной истории; рынки не сравниваются напрямую.
+  / OrderStats: все промежуточные суммы, сложение и вычитание объёмов — long; деление — float.
+  / Храним итоговые отношения в real после проверки R и NULL.
   / order_placement_volume_imbalance — Дисбаланс выставленных заявок
   /   Расчёт: `(sum(put_vol_b)−sum(put_vol_s))/(sum(put_vol_b)+sum(put_vol_s))`.
   /   Пример из реестра: 0,35
@@ -2490,6 +2498,8 @@ definitions[`moex_candles_1d]:tableDefinition[
   /   Пример из реестра: 0,75
   /   Смысл: Доступная ликвидность относительно собственной истории; рынки не сравниваются напрямую.
   (`closing_best_level_order_book_imbalance`relative_daily_order_book_depth_20d!"ee"),
+  / OrderStats: все промежуточные суммы, сложение и вычитание объёмов — long; деление — float.
+  / Храним итоговые отношения в real после проверки R и NULL.
   / order_placement_volume_imbalance — Дисбаланс выставленных заявок
   /   Расчёт: `(sum(put_vol_b)−sum(put_vol_s))/(sum(put_vol_b)+sum(put_vol_s))`.
   /   Пример из реестра: 0,35
@@ -4519,6 +4529,10 @@ definitions[`moex_ob_stats_5m_futures]:tableDefinition[
  ];
 
 / moex_order_stats_5m_stock: столбцов — 26 (исходных — 26, расчётных — 0).
+/ v4.8.2: все шесть объёмов постановок и отмен — long. Исторический максимум put_vol
+/ 968407850 подтверждён ответом MOEX (VTBR, 17.08.2026 09:45 МСК), сумма за 202 интервала
+/ 10781536716 превышает конечный диапазон int. Для будущего загрузчика KDB-X — nullable Int64
+/ и qIPC long; без изменения единиц измерения. Счётчики и денежные поля оставлены как были.
 definitions[`moex_order_stats_5m_stock]:tableDefinition[
  (
   / secid — Тикер
@@ -4556,7 +4570,7 @@ definitions[`moex_order_stats_5m_stock]:tableDefinition[
   / put_val — Общая стоимость выставленных заявок
   /   Источник/правило: Одноимённое поле put_val ответа OrderStats; расчёт биржи, сохраняем исходное значение без
   /   повторного вычисления.
-  (`put_vol_b`put_vol_s`put_vwap_b`put_vwap_s`put_vol`put_val!"iieeif"),
+  (`put_vol_b`put_vol_s`put_vwap_b`put_vwap_s`put_vol`put_val!"jjeejf"),
   / put_orders — Общее число выставленных заявок
   /   Источник/правило: Одноимённое поле put_orders ответа OrderStats; расчёт биржи, сохраняем исходное значение без
   /   повторного вычисления.
@@ -4575,7 +4589,7 @@ definitions[`moex_order_stats_5m_stock]:tableDefinition[
   / cancel_vol_b — Объём отменённых покупок
   /   Источник/правило: Одноимённое поле cancel_vol_b ответа OrderStats; расчёт биржи, сохраняем исходное значение без
   /   повторного вычисления.
-  (`put_orders`cancel_orders_b`cancel_orders_s`cancel_val_b`cancel_val_s`cancel_vol_b!"iiiffi"),
+  (`put_orders`cancel_orders_b`cancel_orders_s`cancel_val_b`cancel_val_s`cancel_vol_b!"iiiffj"),
   / cancel_vol_s — Объём отменённых продаж
   /   Источник/правило: Одноимённое поле cancel_vol_s ответа OrderStats; расчёт биржи, сохраняем исходное значение без
   /   повторного вычисления.
