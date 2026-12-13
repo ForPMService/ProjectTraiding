@@ -1,0 +1,12 @@
+{
+  "historyPeriodMs": 20000,
+  "realtimePeriodMs": 20000,
+  "historyMaxRows": null,
+  "realtimeMaxRows": null,
+  "totalMaxBytes": null,
+  "pageRows": null,
+  "timerTickMs": null,
+  "maxContexts": null,
+  "workReserveBytes": null,
+  "maintenanceMaxColumns": null
+}

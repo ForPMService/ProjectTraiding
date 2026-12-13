@@ -21,6 +21,15 @@ routeIndex:{[n;src;dst]
  g:group src;
  { [g;dst;i] $[i in key g;dst g i;`long$()] }[g;dst;] each til n
  };
+/ Однократный маршрут источника по прямым рёбрам, в топологическом порядке.
+reachable:{[forward;start;order]
+ seen:enlist start;
+ wave:seen;
+ while[count wave;
+  wave:(distinct raze forward wave) except seen;
+  seen,:wave];
+ order where order in seen
+ };
 physicalOutputs:{[definitions]
  names:key definitions;
  rows:();
@@ -36,8 +45,8 @@ physicalOutputs:{[definitions]
   i+:1];
  / Словари частей объединяем через ключи и значения, без списка признаков в коде.
  ks:raze key each rows;
- vs:raze value each rows;
- ks!vs
+ physicalTypes:raze value each rows;
+ ks!physicalTypes
  };
 validateSource:{[graph;definitions]
  bindings:records graph[`execution][`sources];
@@ -51,17 +60,17 @@ validateSource:{[graph;definitions]
  };
 validateSchema:{[nodes;definitions]
  f:nodes where `feature=symcol[nodes;`kind];
- tables:symcol[f;`table];
+ tableNames:symcol[f;`table];
  fields:symcol[f;`field];
- keys:pair'[tables;fields];
- require[(count keys)=count distinct keys;"KDB-X: duplicate feature output"];
+ outputKeys:pair'[tableNames;fields];
+ require[(count outputKeys)=count distinct outputKeys;"KDB-X: duplicate feature output"];
  physical:physicalOutputs definitions;
- require[(asc keys)~asc key physical;"KDB-X: feature/schema names mismatch"];
+ require[(asc outputKeys)~asc key physical;"KDB-X: feature/schema names mismatch"];
  typeMap:({`$x} each ("`real` / 4";"`short` / 2";"`int` / 4"))!8 5 6h;
  declared:symcol[f;`q_type];
  require[all declared in key typeMap;"KDB-X: unsupported graph output type"];
- require[(typeMap declared)~physical keys;"KDB-X: graph/schema output types mismatch"];
- keys!physical keys
+ require[(typeMap declared)~physical outputKeys;"KDB-X: graph/schema output types mismatch"];
+ outputKeys!physical outputKeys
  };
 / Доверенный модуль и экспорт. Никакого value/eval формулы из JSON.
 bind:{[g;field]
@@ -75,9 +84,9 @@ validateGroup:{[g]
  require[(`$"1m")=`$g[`scale];"KDB-X: unsupported group scale"];
  ex:`$g[`export];
  require[ex in `price`volume`coverage;"KDB-X: unsupported group export"];
- require[g[`initial]~(string ex),"Initial";"KDB-X: initial/export mismatch"];
+ require[g[`initial]~((string ex),"Initial");"KDB-X: initial/export mismatch"];
  p:g[`params];
- / JSON numbers may arrive as floats. Validate before constructing typed q periods.
+ / JSON может вернуть число как float. Проверяем перед приведением периода к long.
  expected:$[ex=`price;`atrPeriod`efficiencyPeriod!14 20j;ex=`volume;(enlist `days)!enlist 20j;(enlist `bars)!enlist 14j];
  require[99h=type p;"KDB-X: group parameters must be a dictionary"];
  require[(asc key p)~asc key expected;"KDB-X: unexpected group parameters"];
@@ -108,7 +117,7 @@ compileGroup:{[g;ids;kinds;src;dst;owner;types;nodes]
 prepare:{[graph;definitions;mode]
  require[mode in `development`full;"KDB-X: unknown plan mode"];
  require[1=graph[`executionVersion];"KDB-X: execution version"];
- require[graph[`schema]~.ptdb.registryVersion;"KDB-X: graph registry version"];
+ require[graph[`schema]~("v",.ptdb.registryVersion);"KDB-X: graph registry version"];
  ns:records graph[`nodes];
  ids:symcol[ns;`id];
  require[(count ids)=count distinct ids;"KDB-X: duplicate node id"];
@@ -118,16 +127,16 @@ prepare:{[graph;definitions;mode]
  st:records graph[`state_edges];
  src:ids?symcol[es;`from];
  dst:ids?symcol[es;`to];
- ss:ids?symcol[st;`from];
+ stateFrom:ids?symcol[st;`from];
  sd:ids?symcol[st;`to];
- require[all (src,dst,ss,sd)<count ids;"KDB-X: unknown edge endpoint"];
+ require[all (src,dst,stateFrom,sd)<count ids;"KDB-X: unknown edge endpoint"];
  require[(count src)=count distinct flip (src;dst);"KDB-X: duplicate ordinary edge"];
- require[(count ss)=count distinct flip (ss;sd);"KDB-X: duplicate state edge"];
- require[all ss=sd;"KDB-X: unsupported state topology"];
+ require[(count stateFrom)=count distinct flip (stateFrom;sd);"KDB-X: duplicate state edge"];
+ require[all stateFrom=sd;"KDB-X: unsupported state topology"];
  order:topologicalOrder[count ids;src;dst];
  types:validateSchema[ns;definitions];
  validateSource[graph;definitions];
- buildPlan[graph;`nodes`ids`kinds`src`dst`stateSrc`order!(ns;ids;kinds;src;dst;ss;order);types;mode]
+ buildPlan[graph;`nodes`ids`kinds`src`dst`stateSrc`order!(ns;ids;kinds;src;dst;stateFrom;order);types;mode]
  };
 / Активные группы обязаны иметь реализованные входы и правила.
 buildPlan:{[graph;index;types;mode]
@@ -141,8 +150,8 @@ buildPlan:{[graph;index;types;mode]
  require[all status in `implemented`binding`pending;"KDB-X: invalid node status"];
  require[all (owner<>`) = (status=`implemented);"KDB-X: inconsistent group status"];
  require[all (status<>`binding) or ids in ({`$x} each ("src.ISS_1m";"src.calendar";"bar.1m"));"KDB-X: unsupported active binding"];
- exec:graph[`execution];
- gs:records exec[`groups];
+ executionSpec:graph[`execution];
+ gs:records executionSpec[`groups];
  gids:symcol[gs;`id];
  require[(count gids)=count distinct gids;"KDB-X: duplicate group id"];
  require[not any gids in ids;"KDB-X: group/node id collision"];
@@ -151,21 +160,22 @@ buildPlan:{[graph;index;types;mode]
  implemented:col[gs;`implemented];
  require[all (not enabled) or implemented;"KDB-X: enabled group not implemented"];
  require[all (owner=`) or owner in (gids where enabled);"KDB-X: implemented node not enabled"];
- require[all 20000=(exec[`runtime]) `historyPeriodMs`realtimePeriodMs;"KDB-X: expected independent 20s periods"];
  if[mode=`full;require[not any status=`pending;"KDB-X: full plan incomplete"]];
- validateBindings[exec;ns;src;dst;graph];
+ validateBindings[executionSpec;ns;src;dst;graph];
  active:where enabled;
  compiled:compileGroup[;ids;kinds;src;dst;owner;types;ns] each gs active;
  gorder:groupOrder[gids active;ids;owner;src;dst];
  compiled:compiled gorder;
  forward:routeIndex[count ids;src;dst];
- `ids`kinds`status`order`forward`reverse`stateNodes`consumerCounts`groups`pending`mode`runtime!(ids;kinds;status;index[`order];forward;routeIndex[count ids;dst;src];index[`stateSrc];count each forward;compiled;ids where status=`pending;mode;exec[`runtime])
+ sourceIx:where kinds=`source;
+ sourceRoutes:(ids sourceIx)!reachable[forward;;index[`order]] each sourceIx;
+ `ids`kinds`status`order`forward`reverse`stateNodes`consumerCounts`sourceRoutes`groups`pending`mode!(ids;kinds;status;index[`order];forward;routeIndex[count ids;dst;src];index[`stateSrc];count each forward;sourceRoutes;compiled;ids where status=`pending;mode)
  };
-validateBindings:{[exec;ns;src;dst;graph]
+validateBindings:{[executionSpec;ns;src;dst;graph]
  ids:symcol[ns;`id];
  kinds:symcol[ns;`kind];
  status:symcol[ns;`executionStatus];
- bindings:records exec[`sources];
+ bindings:records executionSpec[`sources];
  bIds:symcol[bindings;`id];
  require[(count bIds)=count distinct bIds;"KDB-X: duplicate source binding"];
  require[(asc bIds)~asc ids where kinds=`source;"KDB-X: source binding coverage"];
@@ -209,4 +219,10 @@ describe:{[plan]
  groups:plan[`groups];
  `nodes`features`ordinaryEdges`stateEdges`activeGroups`pendingNodes`groups`mode!(count ids;sum `feature=plan[`kinds];sum plan[`consumerCounts];count plan[`stateNodes];count groups;count plan[`pending];{`id`inputs`outputs`fields#x} each groups;plan[`mode])
  };
-export:`prepare`describe!(prepare;describe);
+/ Возврат уже подготовленного маршрута для диагностики, без повторного обхода графа.
+route:{[plan;sourceId]
+ routes:plan[`sourceRoutes];
+ require[sourceId in key routes;"KDB-X: unknown source node"];
+ (plan[`ids]) routes sourceId
+ };
+export:`prepare`describe`route!(prepare;describe;route);

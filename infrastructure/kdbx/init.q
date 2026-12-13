@@ -67,7 +67,8 @@ initDigest:{[]
  1b
  };
 
-/ Первый вычислительный инкремент: только явное подключение в manual.
+/ Вычислительный контур: явное подключение в manual.
+/ Отпечаток формул зависит от V001, графа и вычислительных модулей, не от размеров буферов.
 / Не меняет обычный boot/open/apply и не разрешает кандидатную схему.
 calcPlan:();
 calcRuntimeLoaded:0b;
@@ -76,7 +77,7 @@ prepareCalcPlan:{[]
  if[99h=type calcPlan;:calcPlan];
  mp:scriptRoot,"/modules";
  .Q.m.SP::(enlist mp),.Q.m.SP except enlist mp;
- files:("graph.json";"modules/ptplan.q";"modules/ptdispatch.q";"modules/ptalign.q";"modules/ptindicators.q";"modules/ptminute.q";"reader.q";"writer.q";"lifecycle.q";"runtime.q");
+ files:("graph.json";"modules/ptplan.q";"modules/ptdispatch.q";"modules/ptalign.q";"modules/ptindicators.q";"modules/ptminute.q");
  paths:hsym each {`$x} each (scriptRoot,"/"),/:files;
  hashes:{.Q.sha1 "c"$read1 x} each paths;
  fp:.Q.sha1 "c"$raze (enlist v001Digest),hashes;
@@ -100,7 +101,10 @@ loadCalcRuntime:{[]
  system "l ",scriptRoot,"/reader.q";
  system "l ",scriptRoot,"/writer.q";
  system "l ",scriptRoot,"/lifecycle.q";
+ system "l ",scriptRoot,"/input.q";
  system "l ",scriptRoot,"/runtime.q";
+ system "l ",scriptRoot,"/maintenance.q";
+ system "l ",scriptRoot,"/api.q";
  .ptdb.calcRuntimeLoaded::1b;
  1b
  };

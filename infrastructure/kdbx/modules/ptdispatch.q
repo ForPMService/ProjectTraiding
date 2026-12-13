@@ -1,4 +1,5 @@
-/ Исполнитель ограниченного активного подграфа. Только память, без записи.
+/ Исполнитель активного подграфа M1. Не владеет состоянием и не пишет файлы.
+/ plan подготовлен один раз; work содержит векторы одной серии; state — подтверждённый префикс.
 align:use `ptalign;
 require:{[ok;msg] if[not ok;'msg];1b};
 initialGroup:{[g] f:g[`initial];f[g[`params]]};
@@ -36,6 +37,8 @@ calculate:{[plan;work;state]
   saved:ids g[`saved];
   out:out,g[`fields]!vals saved;
   intermediate:(key vals) except saved;
+  / Пока M5 не реализован, ATR не удерживаем после расчёта порции.
+  / Возвращаем точный Float64 для внешней проверки, runtime его не кеширует.
   interim:interim,intermediate!vals intermediate;
   ctx[g[`id]]:r[`state];
   i+:1];
@@ -53,4 +56,14 @@ invoke:{[g;inputs;state;ids;n]
  require[(g[`physicalTypes])~type each vals (ids g[`saved]);"KDB-X: output types mismatch"];
  r
  };
-export:`initial`calculate!(initial;calculate);
+/ Структурный маршрут и обратное отображение разделены. Pending-узлы не
+/ считаются реализованными, а их физические выходы требуют отдельного допуска.
+affected:{[plan;change]
+ require[change[`source]=`$"src.ISS_1m";"KDB-X: unsupported changed source"];
+ impact:align.mapAffected change;
+ route:(plan[`sourceRoutes]) change[`source];
+ ids:plan[`ids];
+ pending:ids route where ((plan[`status]) route)=`pending;
+ impact,(enlist `pendingNodes)!enlist pending
+ };
+export:`initial`calculate`affected!(initial;calculate;affected);

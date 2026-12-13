@@ -1,5 +1,7 @@
 / Ограниченный I2 для физического M1. Не создаёт части и не изменяет данные.
 \d .ptread
+/ Общий дескриптор логического ряда M1, применяется во всех сценариях.
+minuteSeries:{[sec;n] `table`secid`limit!(`moex_candles_1m;sec;n)};
 sourceTemplate:{[]
  d:.ptdb.definitions[`moex_candles_1m];
  t:d[`template];
@@ -33,7 +35,7 @@ boundary:{[series]
 readColumn:{[dir;field;lo;n]
  v:get .Q.dd[dir;field];
  r:(lo;n) sublist v;
- if[20h=type r;r:value r];
+ if[20h=type r;r:`symbol$r];
  r
  };
 / Один ограниченный срез, не вся история. Следующая точка — last begin + 1 ns.
@@ -91,6 +93,11 @@ readKeys:{[series;columns;times]
   out,:flip columns!readIndices[dir;;idx] each columns;
   i+:1];
  out
+ };
+/ Физический интервал [from,to); обе границы через binr.
+positions:{[dir;field;fromTs;toTs]
+ v:get .Q.dd[dir;field];
+ (v binr fromTs;v binr toTs)
  };
 readContext:{[series;request]
  readRange[series;request[`columns];request[`from];request[`to]]

@@ -25,4 +25,11 @@ calendarPositions:{[starts;times]
  require[all times=starts pos;"KDB-X: candle absent from calendar"];
  pos
  };
-export:`prepareCalendar`calendarPositions!(prepareCalendar;calendarPositions);
+/ Обратная карта активного M1: причинные окна/рекурсия не затрагивают префикс
+/ при удалении строгого суффикса. Для хвоста/середины действует глобальная политика.
+mapAffected:{[change]
+ .ptdb.must[change[`scale]=`$"1m";"KDB-X: reverse map not implemented for scale"];
+ globalClear:(change[`from]<=change[`oldest]) or change[`to]<=change[`newest];
+ `globalClear`remainingM1!(globalClear;$[globalClear;`all;`none])
+ };
+export:`prepareCalendar`calendarPositions`mapAffected!(prepareCalendar;calendarPositions;mapAffected);
