@@ -67,6 +67,44 @@ initDigest:{[]
  1b
  };
 
+/ Первый вычислительный инкремент: только явное подключение в manual.
+/ Не меняет обычный boot/open/apply и не разрешает кандидатную схему.
+calcPlan:();
+calcRuntimeLoaded:0b;
+prepareCalcPlan:{[]
+ must[bootMode~"manual";"KDB-X: calculation increment requires manual mode"];
+ if[99h=type calcPlan;:calcPlan];
+ mp:scriptRoot,"/modules";
+ .Q.m.SP::(enlist mp),.Q.m.SP except enlist mp;
+ files:("graph.json";"modules/ptplan.q";"modules/ptdispatch.q";"modules/ptalign.q";"modules/ptindicators.q";"modules/ptminute.q";"reader.q";"writer.q";"lifecycle.q";"runtime.q");
+ paths:hsym each {`$x} each (scriptRoot,"/"),/:files;
+ hashes:{.Q.sha1 "c"$read1 x} each paths;
+ fp:.Q.sha1 "c"$raze (enlist v001Digest),hashes;
+ graph:.j.k "c"$read1 first paths;
+ api:use `ptplan;
+ fn:api[`prepare];
+ p:fn[graph;definitions;`development];
+ .ptdb.calcPlan::p,(enlist `fingerprint)!enlist fp;
+ calcPlan
+ };
+describeCalcPlan:{[]
+ p:prepareCalcPlan[];
+ api:use `ptplan;
+ f:api[`describe];
+ f p
+ };
+loadCalcRuntime:{[]
+ must[bootMode~"manual";"KDB-X: calculation runtime requires manual mode"];
+ if[calcRuntimeLoaded;:1b];
+ prepareCalcPlan[];
+ system "l ",scriptRoot,"/reader.q";
+ system "l ",scriptRoot,"/writer.q";
+ system "l ",scriptRoot,"/lifecycle.q";
+ system "l ",scriptRoot,"/runtime.q";
+ .ptdb.calcRuntimeLoaded::1b;
+ 1b
+ };
+
 / Журнал одной текущей миграции — нативный словарь q в отдельном служебном каталоге.
 / Два состояния: applying (попытка начата) и applied (проверенный результат опубликован).
 / Признак candidate != утверждённая схема. Служебный файл не загружается как рыночная таблица.
