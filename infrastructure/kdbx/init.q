@@ -41,6 +41,7 @@ loadScripts:{[]
  system "l ",scriptRoot,"/storage.q";
  1b
  };
+\d .
 @[.ptdb.loadScripts;(::);.ptdb.bootError];
 
 \d .ptdb
@@ -77,7 +78,7 @@ prepareCalcPlan:{[]
  if[99h=type calcPlan;:calcPlan];
  mp:scriptRoot,"/modules";
  .Q.m.SP::(enlist mp),.Q.m.SP except enlist mp;
- files:("graph.json";"modules/ptplan.q";"modules/ptdispatch.q";"modules/ptalign.q";"modules/ptindicators.q";"modules/ptminute.q");
+ files:("graph.json";"modules/ptplan.q";"modules/ptdispatch.q";"modules/ptalign.q";"modules/ptindicators.q";"modules/ptminute.q";"modules/ptmath.q";"modules/ptflow.q";"modules/ptshape.q";"modules/ptlinks.q";"modules/ptgraph.q");
  paths:hsym each {`$x} each (scriptRoot,"/"),/:files;
  hashes:{.Q.sha1 "c"$read1 x} each paths;
  fp:.Q.sha1 "c"$raze (enlist v001Digest),hashes;
@@ -102,6 +103,11 @@ loadCalcRuntime:{[]
  system "l ",scriptRoot,"/writer.q";
  system "l ",scriptRoot,"/lifecycle.q";
  system "l ",scriptRoot,"/input.q";
+ system "l ",scriptRoot,"/modules/ptmath.q";
+ system "l ",scriptRoot,"/modules/ptflow.q";
+ system "l ",scriptRoot,"/modules/ptshape.q";
+ system "l ",scriptRoot,"/modules/ptlinks.q";
+ system "l ",scriptRoot,"/modules/ptgraph.q";
  system "l ",scriptRoot,"/runtime.q";
  system "l ",scriptRoot,"/maintenance.q";
  system "l ",scriptRoot,"/api.q";

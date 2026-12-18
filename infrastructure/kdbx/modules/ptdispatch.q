@@ -1,11 +1,13 @@
 / Исполнитель активного подграфа M1. Не владеет состоянием и не пишет файлы.
 / plan подготовлен один раз; work содержит векторы одной серии; state — подтверждённый префикс.
 align:use `ptalign;
+calendarPositions:align[`calendarPositions];
+mapAffected:align[`mapAffected];
 require:{[ok;msg] if[not ok;'msg];1b};
 initialGroup:{[g] f:g[`initial];f[g[`params]]};
 initial:{[plan]
  gs:plan[`groups];
- `boundary`secid`calendarHash`groups!(0Np;`;0x;({x[`id]} each gs)!initialGroup each gs)
+ `boundary`secid`calendarHash`groups!(0Np;`;`byte$();({x[`id]} each gs)!initialGroup each gs)
  };
 / В первом инкременте поддерживается только M1 и полный явный календарь.
 / Другие масштабы отвергаются, а не превращаются в NULL якобы готовых результатов.
@@ -21,7 +23,7 @@ calculate:{[plan;work;state]
  sec:first rows[`secid];
  require[(state[`secid]=`) or sec=state[`secid];"KDB-X: context belongs to another instrument"];
  require[(0=count state[`calendarHash]) or (state[`calendarHash])~cal[`fingerprint];"KDB-X: calendar context changed"];
- pos:align.calendarPositions[cal[`starts];rows[`begin]];
+ pos:calendarPositions[cal[`starts];rows[`begin]];
  inputs:`rows`calendar`positions!(rows;cal;pos);
  groups:plan[`groups];
  ids:plan[`ids];
@@ -60,7 +62,7 @@ invoke:{[g;inputs;state;ids;n]
 / считаются реализованными, а их физические выходы требуют отдельного допуска.
 affected:{[plan;change]
  require[change[`source]=`$"src.ISS_1m";"KDB-X: unsupported changed source"];
- impact:align.mapAffected change;
+ impact:mapAffected change;
  route:(plan[`sourceRoutes]) change[`source];
  ids:plan[`ids];
  pending:ids route where ((plan[`status]) route)=`pending;

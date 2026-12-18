@@ -1,12 +1,13 @@
-/ Ограниченный I2 для физического M1. Не создаёт части и не изменяет данные.
+/ Физические ключи V001. Чтение не создаёт отсутствующие месяцы.
 \d .ptread
-/ Общий дескриптор логического ряда M1, применяется во всех сценариях.
-minuteSeries:{[sec;n] `table`secid`limit!(`moex_candles_1m;sec;n)};
-sourceTemplate:{[]
- d:.ptdb.definitions[`moex_candles_1m];
+sourceFor:{[name]
+ d:.ptdb.definitions name;
  t:d[`template];
  flip (d[`sourceColumnCount]#cols t)#flip t
  };
+/ Совместимость с проверкой M1 и чтением контекста расчёта.
+sourceTemplate:{[] sourceFor `moex_candles_1m};
+minuteSeries:{[sec;n] `table`secid`limit!(`moex_candles_1m;sec;n)};
 months:{[sec]
  seg:.Q.dd[.ptdb.segmentDir .ptdb.activeVolume;.ptdb.segmentName sec];
  if[not .ptdb.pathExists seg;:`month$()];
@@ -20,17 +21,54 @@ checkSeries:{[series]
  .ptdb.must[(series[`limit]>0) and series[`limit]<0Wj;"KDB-X: invalid page limit"];
  1b
  };
-boundary:{[series]
- checkSeries series;
- sec:series[`secid];
- ms:reverse months sec;
+/ Для общей таблицы временной порядок действует только внутри блока secid.
+/ Для сегмента границы инструмента совпадают с границами физической части.
+span:{[name;dir;sec]
+ if[name in .ptdb.segmentedTables;
+  :0j,count get .Q.dd[dir;.ptdb.definitions[name][`eventTimeColumn]]];
+ ids:get .Q.dd[dir;`secid];
+ ix:where ids=sec;
+ if[0=count ix;:0 0j];
+ .ptdb.must[(count ix)=1+(last ix)-first ix;"KDB-X: non-contiguous secid"];
+ (first ix;1+last ix)
+ };
+/ Месяц 0Nm обозначает единственный каталог общей таблицы.
+partsFor:{[name;sec]
+ $[name in .ptdb.commonTables;enlist 0Nm;months sec]
+ };
+edgeTime:{[name;sec;newest]
+ ms:partsFor[name;sec];
+ if[newest;ms:reverse ms];
+ field:.ptdb.definitions[name][`eventTimeColumn];
  i:0;
  while[i<count ms;
-  dir:.ptdb.tableDir[.ptdb.activeVolume;series[`table];sec;ms i];
-  b:get .Q.dd[dir;`begin];
-  if[count b;:last b];
+  dir:.ptdb.tableDir[.ptdb.activeVolume;name;sec;ms i];
+  ab:span[name;dir;sec];
+  if[ab[1]>ab[0];
+   b:get .Q.dd[dir;field];
+   :b $[newest;ab[1]-1;ab[0]]];
   i+:1];
  0Np
+ };
+boundary:{[series]
+ checkSeries series;
+ edgeTime[series[`table];series[`secid];1b]
+ };
+/ Поиск в пределах одного инструмента без копии столбца времён общей таблицы.
+lowerTime:{[times;ab;stamp]
+ lo:ab 0;
+ hi:ab 1;
+ if[(0=lo) and hi=count times;:times binr stamp];
+ while[lo<hi;
+  mid:lo+(hi-lo) div 2;
+  $[stamp>times mid;lo:mid+1;hi:mid]];
+ lo
+ };
+positions:{[dir;spec]
+ name:spec[`table];
+ ab:span[name;dir;spec[`secid]];
+ b:get .Q.dd[dir;.ptdb.definitions[name][`eventTimeColumn]];
+ (lowerTime[b;ab;spec[`from]];lowerTime[b;ab;spec[`to]])
  };
 readColumn:{[dir;field;lo;n]
  v:get .Q.dd[dir;field];
@@ -61,43 +99,31 @@ readRange:{[series;columns;fromTs;toTs]
   i+:1];
  `rows`next`done!(out;toTs;1b)
  };
-/ Точный набор уже существующих ключей. Используется P1; отсутствующий ключ
-/ внутри исторического префикса не является допустимой дописью.
 readIndices:{[dir;field;idx]
  v:get .Q.dd[dir;field];
  r:$[(count idx)=1+(last idx)-first idx;((first idx);count idx) sublist v;v idx];
  if[20h=type r;r:`symbol$r];
  r
  };
-readKeys:{[series;columns;times]
- checkSeries series;
- .ptdb.must[(count times)>0;"KDB-X: empty key request"];
- .ptdb.must[(count times)<=series[`limit];"KDB-X: key request exceeds limit"];
- .ptdb.must[all (1 _ times)>-1 _ times;"KDB-X: unordered key request"];
- t:sourceTemplate[];
- .ptdb.must[all columns in cols t;"KDB-X: requested column absent from M1 sources"];
- out:flip columns!((flip t) columns);
- sec:series[`secid];
- groups:group .ptdb.marketMonth times;
- ms:key groups;
- .ptdb.must[all ms in months sec;"KDB-X: backfill requires global lifecycle"];
- i:0;
- while[i<count ms;
-  mth:ms i;
-  ts:times groups mth;
-  dir:.ptdb.tableDir[.ptdb.activeVolume;series[`table];sec;mth];
-  b:get .Q.dd[dir;`begin];
-  idx:b binr ts;
-  .ptdb.must[all idx<count b;"KDB-X: missing historical key"];
-  .ptdb.must[all ts=b idx;"KDB-X: missing historical key"];
-  out,:flip columns!readIndices[dir;;idx] each columns;
-  i+:1];
- out
- };
-/ Физический интервал [from,to); обе границы через binr.
-positions:{[dir;field;fromTs;toTs]
- v:get .Q.dd[dir;field];
- (v binr fromTs;v binr toTs)
+/ Читаем только ключи перекрытия. Для ключа из двух полей хватает binr.
+/ Возвращаем абсолютные номера строк. Промах обозначается 0Nj.
+lookup:{[name;dir;sec;rows]
+ d:.ptdb.definitions name;
+ fs:1 _ d[`logicalKey];
+ ts:rows[first fs];
+ ab:span[name;dir;sec];
+ b:get .Q.dd[dir;first fs];
+ if[(1=count fs) and name in .ptdb.segmentedTables;
+  ix:b binr ts;
+  ix[where ts<>b ix]:0Nj;
+  :ix];
+ lo:lowerTime[b;ab;first ts];
+ hi:lowerTime[b;ab;(last ts)+0D00:00:00.000000001];
+ if[lo=hi;:(count rows)#0Nj];
+ old:flip fs!readColumn[dir;;lo;hi-lo] each fs;
+ ix:old?flip fs#flip rows;
+ ix[where ix=count old]:0Nj;
+ lo+ix
  };
 readContext:{[series;request]
  readRange[series;request[`columns];request[`from];request[`to]]

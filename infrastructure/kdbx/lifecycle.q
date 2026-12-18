@@ -1,4 +1,5 @@
-/ Защищённая допись одной ограниченной порции M1. Не универсальный WAL.
+/ Маркеры прямой дописи сегмента и изменения физической таблицы V001.
+/ Имена файлов сохраняют совместимость с незавершёнными операциями M1.
 / При ошибке маркер остаётся, обычное открытие запрещено.
 \d .ptlife
 marker:{[vol] .Q.dd[.ptdb.stageDir vol;`appendM1]};
@@ -10,9 +11,10 @@ begin:{[part;rows]
  .ptdb.must[.ptdb.ready;"KDB-X: database not ready"];
  .ptdb.checkNoStaging vol;
  .ptwrite.validate[part;rows];
- b:get .Q.dd[part[`dir];`begin];
- if[count b;.ptdb.must[(first rows[`begin])>last b;"KDB-X: append overlap"]];
- m:`version`phase`digest`table`secid`month`rowsBefore`rowsAdded`beforeBoundary`afterBoundary`symBefore!(1;`prepared;.ptdb.v001Digest;part[`table];part[`secid];part[`month];count b;count rows;last b;last rows[`begin];count get .ptdb.symFile .ptdb.dbDir vol);
+ field:.ptdb.definitions[part[`table]][`eventTimeColumn];
+ b:get .Q.dd[part[`dir];field];
+ if[count b;.ptdb.must[(first rows[field])>last b;"KDB-X: append overlap"]];
+ m:`version`phase`digest`table`secid`month`rowsBefore`rowsAdded`beforeBoundary`afterBoundary`symBefore!(1;`prepared;.ptdb.v001Digest;part[`table];part[`secid];part[`month];count b;count rows;last b;last rows[field];count get .ptdb.symFile .ptdb.dbDir vol);
  p:marker vol;
  .ptdb.ready::0b;
  publishState[p;.Q.dd[.ptdb.stageDir vol;`appendPrepare.next];m];
@@ -70,7 +72,7 @@ recover:{[vol]
  .ptdb.must[(1=m[`version]) and m[`digest]~.ptdb.v001Digest;"KDB-X: recovery version mismatch"];
  .ptdb.must[m[`phase] in `prepared`committed;"KDB-X: unsupported recovery phase"];
  .ptdb.must[(-7h=type m[`rowsAdded]) and (m[`rowsAdded]>0) and m[`rowsAdded]<0Wj;"KDB-X: invalid added row count"];
- .ptdb.must[`moex_candles_1m=m[`table];"KDB-X: unsupported marker table"];
+ .ptdb.must[.ptwrite.canAppend m[`table];"KDB-X: unsupported marker table"];
  dir:.ptdb.tableDir[vol;m[`table];m[`secid];m[`month]];
  n0:m[`rowsBefore];
  .ptdb.must[(-7h=type n0) and (n0>=0) and n0<0Wj;"KDB-X: invalid pre-state count"];
@@ -79,7 +81,7 @@ recover:{[vol]
  d:.ptdb.definitions[m[`table]];
  fields:cols d[`template];
  .ptdb.must[fields~get .Q.dd[dir;`.d];"KDB-X: changed physical schema"];
- b:get .Q.dd[dir;`begin];
+ b:get .Q.dd[dir;d[`eventTimeColumn]];
  .ptdb.must[(count b)>=n0;"KDB-X: damaged begin prefix"];
  if[n0>0;.ptdb.must[m[`beforeBoundary]=b n0-1;"KDB-X: changed prefix boundary"]];
  b:();
@@ -90,7 +92,7 @@ recover:{[vol]
  .ptdb.must[all (sizes>=n0) and sizes<=n1;"KDB-X: damaged prefix or unexpected append length"];
  if[m[`phase]=`committed;
   .ptdb.must[all sizes=n1;"KDB-X: committed append is incomplete"];
-  .ptdb.must[m[`afterBoundary]=last get .Q.dd[dir;`begin];"KDB-X: committed boundary mismatch"];
+  .ptdb.must[m[`afterBoundary]=last get .Q.dd[dir;d[`eventTimeColumn]];"KDB-X: committed boundary mismatch"];
   .ptdb.must[n1=.ptdb.checkTable[dir;m[`table];0b];"KDB-X: committed physical check failed"]];
  if[m[`phase]=`prepared;
   truncateColumn[dir;;n0;tmp;d[`attributeColumn];d[`attributeKind]] each fields;
@@ -150,6 +152,7 @@ rollbackSym:{[vol;n0]
 / Одна защищённая физическая мутация. Маркер содержит только изменяемую часть.
 / replace: старые файлы изменённых колонок перемещаются в backup.
 / amend: preimage только диапазона, без копии месячной части.
+/ swap: рабочий каталог становится резервным после проверки всей новой части.
 mutationMarker:{[vol] .Q.dd[.ptdb.stageDir vol;`mutationM1]};
 mutationBackup:{[vol] .Q.dd[.ptdb.stageDir vol;`mutationBackup]};
 mutationTemp:{[vol] .Q.dd[.ptdb.stageDir vol;`mutationColumn.next]};
@@ -167,11 +170,14 @@ beginMutation:{[part;kind;fields;lo;n;newRows]
  .ptwrite.checkIsolated vol;
  .ptdb.must[.ptdb.ready;"KDB-X: database not ready"];
  .ptdb.checkNoStaging vol;
- .ptdb.must[kind in `replace`amend;"KDB-X: unknown physical mutation"];
+ .ptdb.must[kind in `replace`amend`swap;"KDB-X: unknown physical mutation"];
  .ptdb.must[(count fields)>0;"KDB-X: empty mutation"];
  .ptdb.must[(count fields)=count distinct fields;"KDB-X: duplicate fields"];
  .ptdb.must[all fields in cols .ptdb.definitions[part[`name]][`template];"KDB-X: unknown mutation field"];
  .ptdb.must[part[`rows]=.ptdb.checkTable[part[`dir];part[`name];0b];"KDB-X: stale physical part"];
+ if[kind=`swap;
+  .ptdb.must[fields~cols .ptdb.definitions[part[`name]][`template];"KDB-X: incomplete swap"];
+  .ptdb.must[(newRows>=0) and newRows<0Wj;"KDB-X: invalid swap size"]];
  pre:();
  if[kind=`amend;
   .ptdb.must[(lo>=0) and (n>0) and (lo+n)<=part[`rows];"KDB-X: bad amend bounds"];
@@ -183,9 +189,46 @@ beginMutation:{[part;kind;fields;lo;n;newRows]
  if[kind=`replace;.ptdb.makeDir mutationBackup vol];
  1b
  };
+/ Удаляем только известные V001 файлы внутри выделенного служебного каталога.
+/ Прерывание уборки безопасно, маркер остаётся до её завершения.
+discardSwapDir:{[dir;name]
+ if[not .ptdb.pathExists dir;:1b];
+ .ptdb.must[.ptdb.isDir dir;"KDB-X: invalid swap directory"];
+ d:.ptdb.definitions name;
+ fields:cols d[`template];
+ extras:`$(string each d[`nullableTextColumns]),\:"#";
+ fs:key dir;
+ .ptdb.must[all fs in (`.d,fields,extras);"KDB-X: unexpected swap files"];
+ if[.ptdb.pathExists .Q.dd[dir;`.d];fs:distinct fs,`.d];
+ i:0;
+ while[i<count fs;
+  hdel .Q.dd[dir;fs i];
+  i+:1];
+ hdel dir;
+ 1b
+ };
+/ При сбое до commit остаётся либо исходный каталог, либо его полная копия
+/ под именем backup. Второй сбой при возврате не уничтожает старую часть.
+settleSwap:{[vol;part;rollback]
+ dst:part[`dir];
+ name:part[`name];
+ bak:mutationBackup vol;
+ tmp:mutationTemp vol;
+ if[rollback;
+  if[.ptdb.pathExists bak;
+   .ptdb.must[part[`rows]=.ptdb.checkTable[bak;name;0b];"KDB-X: invalid table backup"];
+   if[.ptdb.pathExists dst;.ptdb.publishNew[dst;tmp]];
+   .ptdb.publishNew[bak;dst]];
+  .ptdb.must[part[`rows]=.ptdb.checkTable[dst;name;0b];"KDB-X: swap rollback mismatch"];
+  discardSwapDir[tmp;name];
+  :1b];
+ .ptdb.must[not .ptdb.pathExists tmp;"KDB-X: committed swap has temporary files"];
+ discardSwapDir[bak;name]
+ };
 / Уборка backup после commit, либо возврат только реально перемещённых файлов.
 settleMutation:{[vol;m;rollback]
  part:m[`part];
+ if[m[`kind]=`swap;:settleSwap[vol;part;rollback]];
  if[(m[`kind]=`amend) and rollback;
   .ptwrite.writeSlice[part;;m[`lo];]'[m[`fields];m[`pre]]];
  bak:mutationBackup vol;
@@ -256,7 +299,7 @@ recoverMutation:{[vol]
  .ptdb.must[`version`phase`digest`kind`part`fields`lo`n`newRows`pre`symBefore~key m;"KDB-X: mutation marker schema mismatch"];
  .ptdb.must[(1=m[`version]) and m[`digest]~.ptdb.v001Digest;"KDB-X: mutation version mismatch"];
  .ptdb.must[m[`phase] in `prepared`committed;"KDB-X: unknown mutation phase"];
- .ptdb.must[m[`kind] in `replace`amend;"KDB-X: unknown mutation kind"];
+ .ptdb.must[m[`kind] in `replace`amend`swap;"KDB-X: unknown mutation kind"];
  part:m[`part];
  .ptdb.must[knownPart[vol;part];"KDB-X: unregistered mutation part"];
  .ptdb.must[all m[`fields] in cols .ptdb.definitions[part[`name]][`template];"KDB-X: unexpected mutation fields"];
@@ -277,16 +320,20 @@ recoverMutation:{[vol]
  1b
  };
 / Долговечное логическое состояние НЕ равно .ptdb.ready.
-/ valid — только активный план M1, остальные признаки явно pending.
+/ valid разрешает чтение выходов только при пустом списке dirty.
+emptyChanges:([] secid:`symbol$();source:`symbol$();stamp:`timestamp$());
 / clearing/cleared/rebuilding/deleting — никакой публикации действительных признаков.
 validityFile:{[vol] .Q.dd[.Q.dd[vol;`$"lifecycle$"];`validityM1]};
 readValidity:{[vol]
  p:validityFile vol;
  if[not .ptdb.pathExists p;
   .ptdb.must[emptyMinute vol;"KDB-X: existing history without validity record; use new volume"];
-  :`phase`deleteSpec!(`valid;())];
+  :`phase`deleteSpec`dirty`changes!(`valid;();`symbol$();emptyChanges)];
  v:get p;
- .ptdb.must[`phase`deleteSpec~key v;"KDB-X: invalid validity record"];
+ if[`phase`deleteSpec~key v;v[`dirty]:`symbol$();v[`changes]:emptyChanges];
+ .ptdb.must[11h=type v[`dirty];"KDB-X: invalid dirty scope"];
+ .ptdb.must[`phase`deleteSpec`dirty`changes~key v;"KDB-X: invalid validity record"];
+ .ptdb.must[(0#v[`changes])~emptyChanges;"KDB-X: invalid changed sources"];
  .ptdb.must[v[`phase] in `valid`clearing`cleared`rebuilding`deleting;"KDB-X: unknown validity phase"];
  v
  };

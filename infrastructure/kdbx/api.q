@@ -1,8 +1,24 @@
-/ Публичный интерфейс первого M1-инкремента. Вызывать только в manual-стенде.
+/ Публичный интерфейс приёма V001 и вычислительного графа. Только manual.
 / Имена команд стабильны внутри комплекта. Внутренние .ptwrite/.ptlife не являются API.
 / Для боевого qIPC отдельная авторизация/разрешённый список будут подключены с .NET.
 \d .ptapi
-/ Запуск: параметры исполнения (словарь) и календарь каждого инструмента.
+/ Пустая типизированная таблица на входе и достижимые поля для диагностики.
+sourceTemplate:{[name]
+ .ptdb.must[name in key .ptdb.definitions;"KDB-X: unknown source"];
+ .ptread.sourceFor name
+ };
+route:{[name]
+ p:.ptdb.prepareCalcPlan[];
+ g:p[`batch];
+ .ptdb.must[name in g[`inputs];"KDB-X: unknown source"];
+ pos:where g[`features] in g[`routes] name;
+ out:p[`ids] g[`features] pos;
+ if[name=`moex_candles_1m;
+  ids:p[`sourceRoutes] `$"src.ISS_1m";
+  out:distinct out,p[`ids] ids where p[`kinds][ids]=`feature];
+ out
+ };
+/ Календарь M1 либо профиль с сетками всех масштабов и связью инструмента.
 start:{[overrides;calendarBySec] .ptrun.start[overrides;calendarBySec]};
 / Историческая операция: scope=`mode`secids!(`append или `change;вектор символов).
 beginHistory:{[scope] .ptrun.beginHistory scope};

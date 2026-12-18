@@ -58,8 +58,7 @@ relativeVolume20:{[codes;vol;target;current]
  refs:.ptcalc.slotVolume[codes;vol;targets];
  windows:flip (count target) cut refs;
  den:med each windows;
- valid:{all not null x} each windows;
- den[where not valid]:0n;
+ den[where not {all not null x} each windows]:0n;
  .ptcalc.safeDivide[current;den]
  };
 

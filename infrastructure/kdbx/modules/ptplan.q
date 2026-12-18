@@ -32,7 +32,8 @@ reachable:{[forward;start;order]
  };
 physicalOutputs:{[definitions]
  names:key definitions;
- rows:();
+ ks:`symbol$();
+ physicalTypes:`short$();
  i:0;
  while[i<count names;
   name:names i;
@@ -41,11 +42,10 @@ physicalOutputs:{[definitions]
   k:d[`sourceColumnCount];
   fields:k _ cols t;
   types:k _ type each value flip t;
-  rows,:enlist ((pair'[count[fields]#name;fields])!types);
+  if[count fields;
+   ks,:pair'[count[fields]#name;fields];
+   physicalTypes,:types];
   i+:1];
- / Словари частей объединяем через ключи и значения, без списка признаков в коде.
- ks:raze key each rows;
- physicalTypes:raze value each rows;
  ks!physicalTypes
  };
 validateSource:{[graph;definitions]
@@ -136,7 +136,42 @@ prepare:{[graph;definitions;mode]
  order:topologicalOrder[count ids;src;dst];
  types:validateSchema[ns;definitions];
  validateSource[graph;definitions];
- buildPlan[graph;`nodes`ids`kinds`src`dst`stateSrc`order!(ns;ids;kinds;src;dst;stateFrom;order);types;mode]
+ p:buildPlan[graph;`nodes`ids`kinds`src`dst`stateSrc`order!(ns;ids;kinds;src;dst;stateFrom;order);types;mode];
+ p,(enlist `batch)!enlist batchPlan[graph;ns;p;definitions]
+ };
+/ Векторный проход отделён от потокового состояния M1. Раскрываем физические
+/ входы, достижимые выходы, порядок опор и реальные имена полей один раз.
+shapeFields:{[ns;scale]
+ shapes:ns where `pattern=symcol[ns;`kind];
+ shapes:shapes where scale=symcol[shapes;`scale];
+ ids:symcol[ns;`id];
+ { [ns;ids;shape]
+  pos:ids?{`$x} each shape[`outputs];
+  require[all pos<count ids;"KDB-X: unknown shape output"];
+  symcol[ns pos;`field]
+  }[ns;ids;] each shapes
+ };
+batchPlan:{[graph;ns;p;definitions]
+ cfg:graph[`execution][`batch];
+ require[(cfg[`mode]~"candidate") and (cfg[`shapeTables]~("4h";"1d"));"KDB-X: unexpected batch profile"];
+ require[(1=cfg[`version]) and cfg[`patternParameters]~"0.1";"KDB-X: unsupported batch version"];
+ rows:records cfg[`inputs];
+ names:symcol[rows;`table];
+ require[(asc names)~asc key definitions;"KDB-X: incomplete input bindings"];
+ ids:p[`ids];
+ seeds:ids?symcol[rows;`start];
+ require[all seeds<count ids;"KDB-X: unknown graph input"];
+ targets:{`$x} each cfg[`targets];
+ require[targets~`moex_candles_5m`moex_candles_1h`moex_candles_4h`moex_candles_1d;"KDB-X: invalid batch targets"];
+ fi:where (p[`kinds]=`feature) and p[`status]=`pending;
+ fields:symcol[ns fi;`field];
+ tablesOut:symcol[ns fi;`table];
+ require[all tablesOut in targets;"KDB-X: unmapped feature scale"];
+ routes:reachable[p[`forward];;p[`order]] each seeds;
+ projected:{x where x in y}[fi;] each routes;
+ shapes:`four`day!(shapeFields[ns;`$"4h"];shapeFields[ns;`$"1d"]);
+ require[14 36~count each value shapes;"KDB-X: invalid pattern bindings"];
+ `inputs`targets`routes`features`fields`tables`shapes!(names;targets;names!projected;fi;fields;tablesOut;shapes)
  };
 / Активные группы обязаны иметь реализованные входы и правила.
 buildPlan:{[graph;index;types;mode]
@@ -217,7 +252,7 @@ groupOrder:{[gids;ids;owner;src;dst]
 describe:{[plan]
  ids:plan[`ids];
  groups:plan[`groups];
- `nodes`features`ordinaryEdges`stateEdges`activeGroups`pendingNodes`groups`mode!(count ids;sum `feature=plan[`kinds];sum plan[`consumerCounts];count plan[`stateNodes];count groups;count plan[`pending];{`id`inputs`outputs`fields#x} each groups;plan[`mode])
+ `nodes`features`ordinaryEdges`stateEdges`activeGroups`pendingNodes`batchOutputs`groups`mode!(count ids;sum `feature=plan[`kinds];sum plan[`consumerCounts];count plan[`stateNodes];count groups;count plan[`pending];count plan[`batch][`features];{`id`inputs`outputs`fields#x} each groups;plan[`mode])
  };
 / Возврат уже подготовленного маршрута для диагностики, без повторного обхода графа.
 route:{[plan;sourceId]

@@ -1,25 +1,28 @@
 / Три семейства M1. Состояние передаётся явно, кандидаты не закрепляются здесь.
 ind:use `ptindicators;
-align:use `ptalign;
+safeDivide:ind[`safeDivide];
+trueRange:ind[`trueRange];
+wilder:ind[`wilder];
+efficiency:ind[`efficiency];
 require:{[ok;msg] if[not ok;'msg];1b};
-priceInitial:{[params] `atr`warm`close!(0n;`float$();`float$())};
-volumeInitial:{[params] `day`grid`width!(0Nj;();0j)};
-coverageInitial:{[params] (enlist `positions)!enlist `float$()};
+priceInitial:{[params_] `atr`warm`close!(0n;`float$();`float$())};
+volumeInitial:{[params_] `day`grid`width!(0Nj;();0j)};
+coverageInitial:{[params_] (enlist `positions)!enlist `float$()};
 price:{[inputs;state;params]
  rows:inputs[`rows];
  n:count rows;
  c:"f"$rows[`close];
  old:state[`close];
  pc:(last old),-1 _ c;
- tr:ind.trueRange["f"$rows[`high];"f"$rows[`low];pc];
- wr:ind.wilder[params[`atrPeriod];state[`atr];state[`warm];tr];
+ tr:trueRange["f"$rows[`high];"f"$rows[`low];pc];
+ wr:wilder[params[`atrPeriod];state[`atr];state[`warm];tr];
  atr:wr 0;
  ret:log c%pc;
  ret[where not (c>0f) and pc>0f]:0n;
- nr:ind.safeDivide[ret;ind.safeDivide[atr;abs c]];
- shock:ind.safeDivide[tr;atr];
+ nr:safeDivide[ret;safeDivide[atr;abs c]];
+ shock:safeDivide[tr;atr];
  tail:old,c;
- er:neg[n]#ind.efficiency[params[`efficiencyPeriod];tail];
+ er:neg[n]#efficiency[params[`efficiencyPeriod];tail];
  ids:{`$x} each ("i.1m.ATR_14";"f.1m.atr_normalized_log_return_1";"f.1m.true_range_to_atr_14";"f.1m.kaufman_efficiency_ratio_20");
  vals:ids!(atr;"e"$nr;"e"$shock;"e"$er);
  nextState:`atr`warm`close!(wr 1;wr 2;neg[params[`efficiencyPeriod]&count tail]#tail);
@@ -39,9 +42,8 @@ volumeDay:{[state;day;slots;vol;days;width]
  hist:{x y}[;slots] each -1 _ grid;
  windows:flip hist;
  den:med each windows;
- valid:{all not null x} each windows;
- den[where not valid]:0n;
- result:ind.safeDivide[vol;den];
+ den[where not {all not null x} each windows]:0n;
+ result:safeDivide[vol;den];
  cur:last grid;
  cur[slots]:vol;
  grid[(count grid)-1]:cur;
@@ -75,7 +77,7 @@ coverage:{[inputs;state;params]
  p:state[`positions],"f"$inputs[`positions];
  bars:params[`bars];
  span:1f+p-(bars-1) xprev p;
- miss:neg[n]#ind.safeDivide[span-bars;span];
+ miss:neg[n]#safeDivide[span-bars;span];
  vals:(enlist `$"f.1m.missing_minute_share_14")!enlist "e"$miss;
  nextState:(enlist `positions)!enlist neg[(bars-1)&count p]#p;
  `outputs`state!(vals;nextState)

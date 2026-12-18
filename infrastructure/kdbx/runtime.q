@@ -7,7 +7,13 @@ config:();
 calendars:(`symbol$())!();
 contexts:(`symbol$())!();
 contextOrder:`symbol$();
-buffers:();
+hBuffer:();
+rBuffer:();
+rowCounts:`history`realtime!0 0j;
+workIndex:`history`realtime!0 0j;
+workLists:();
+emptyWork:([] name:`symbol$();lo:`long$();size:`long$());
+markets:();
 prepared:();
 bufferOffsets:();
 deadlines:();
@@ -29,17 +35,20 @@ validity:();
 job:();
 restoreJobs:();
 dispatch:use `ptdispatch;
+initialState:dispatch[`initial];
+calculateMinute:dispatch[`calculate];
 align:use `ptalign;
-sourceTemplate:.ptread.sourceTemplate[];
-sourceBytes:sum (4 5 6 7 8 9 11 12h!1 2 4 8 4 8 8 8j) type each value flip sourceTemplate;
+prepareCalendar:align[`prepareCalendar];
+buffer:{[kind] $[kind=`history;hBuffer;rBuffer]};
+setBuffer:{[kind;b] $[kind=`history;.ptrun.hBuffer::b;.ptrun.rBuffer::b];1b};
+pendingSecs:{[kind] distinct raze {x[`secid]} each value buffer kind};
 checkActive:{[]
  .ptdb.must[active and .ptdb.ready;"KDB-X: runtime or database not ready"];
- .ptdb.must[0=count lastError;"KDB-X: fault; restart isolated session"];
+ .ptdb.must[0=count lastError;"KDB-X: fault; restart manual session"];
  .ptwrite.checkIsolated .ptdb.activeVolume;
  1b
  };
 period:{[kind] "n"$1000000j*config[$[kind=`history;`historyPeriodMs;`realtimePeriodMs]]};
-limit:{[kind] config[$[kind=`history;`historyMaxRows;`realtimeMaxRows]]};
 otherKind:{$[x=`history;`realtime;`history]};
 series:{[sec;n] .ptread.minuteSeries[sec;n]};
 / Конфигурация: один JSON при запуске, явные параметры стенда переопределяют null.
@@ -47,7 +56,7 @@ series:{[sec;n] .ptread.minuteSeries[sec;n]};
 loadSettings:{[overrides]
  .ptdb.must[99h=type overrides;"KDB-X: settings overrides must be a dictionary"];
  defaults:.j.k "c"$read1 hsym `$ .ptdb.scriptRoot,"/settings.json";
- names:`historyPeriodMs`realtimePeriodMs`historyMaxRows`realtimeMaxRows`totalMaxBytes`pageRows`timerTickMs`maxContexts`workReserveBytes`maintenanceMaxColumns;
+ names:`historyPeriodMs`realtimePeriodMs`totalMaxBytes`pageRows`timerTickMs`maxContexts`workReserveBytes`maintenanceMaxColumns;
  .ptdb.must[(asc names)~asc key defaults;"KDB-X: settings schema mismatch"];
  .ptdb.must[all (key overrides) in names;"KDB-X: unknown setting"];
  cfg:defaults,overrides;
@@ -57,7 +66,6 @@ loadSettings:{[overrides]
  .ptdb.must[all (0<longs) and longs<0Wj;"KDB-X: positive limits required"];
  .ptdb.must[all 0f=("f"$nums)-"f"$longs;"KDB-X: integer settings required"];
  cfg:names!longs;
- .ptdb.must[cfg[`pageRows]<=min cfg `historyMaxRows`realtimeMaxRows;"KDB-X: page exceeds buffers"];
  .ptdb.must[cfg[`timerTickMs]<=min cfg `historyPeriodMs`realtimePeriodMs;"KDB-X: timer tick exceeds period"];
  .ptdb.must[cfg[`maxContexts]>=2;"KDB-X: two streams require at least two context slots"];
  .ptdb.must[cfg[`workReserveBytes]<cfg[`totalMaxBytes];"KDB-X: reserve exceeds budget"];
@@ -74,9 +82,11 @@ checkBudget:{[extra]
  };
 / Накопленное время участков в наносекундах. Состояние, не отдельный журнал.
 / Замеры wall time .z.p; CPU/RSS и аллокации снимает внешний стенд.
-recordTime:{[stage;t0] .ptrun.timings[stage]+:"j"$.z.p-t0;1b};
+recordTime:{[stage;t0] @[`.ptrun.timings;stage;+;"j"$.z.p-t0];1b};
 setValidity:{[phase;spec]
- v:`phase`deleteSpec!(phase;spec);
+ v:validity;
+ v[`phase]:phase;
+ v[`deleteSpec]:spec;
  .ptlife.writeValidity[.ptdb.activeVolume;v];
  .ptrun.validity::v;
  1b
@@ -105,16 +115,18 @@ rememberContext:{[sec;ctx]
  };
 start:{[overrides;calendarBySec]
  .ptwrite.checkIsolated .ptdb.activeVolume;
- .ptdb.must[.ptdb.ready and not active;"KDB-X: start requires ready isolated database"];
+ .ptdb.must[.ptdb.ready and not active;"KDB-X: start requires ready manual database"];
  .ptdb.checkNoStaging .ptdb.activeVolume;
  cfg:loadSettings overrides;
  .ptdb.must[99h=type calendarBySec;"KDB-X: calendar dictionary required"];
  .ptdb.must[(11h=type key calendarBySec) and 0<count key calendarBySec;"KDB-X: instrument calendars required"];
  .ptdb.must[not any null key calendarBySec;"KDB-X: empty instrument"];
- cs:(key calendarBySec)!align.prepareCalendar each value calendarBySec;
+ profiles:(key calendarBySec)!.ptgraph.profile each value calendarBySec;
+ cs:(key profiles)!{.ptrun.prepareCalendar x[`calendar]} each value profiles;
+ .ptrun.markets::profiles;
  p:.ptdb.prepareCalcPlan[];
  .ptdb.must[5=sum count each {x[`saved]} each p[`groups];"KDB-X: active M1 coverage changed"];
- .ptlife.checkPlan[.ptdb.activeVolume;p[`fingerprint];cs];
+ .ptlife.checkPlan[.ptdb.activeVolume;p[`fingerprint];profiles];
  v:.ptlife.readValidity .ptdb.activeVolume;
  .ptlife.writeValidity[.ptdb.activeVolume;v];
  .ptrun.plan::p;
@@ -122,10 +134,14 @@ start:{[overrides;calendarBySec]
  .ptrun.calendars::cs;
  .ptrun.validity::v;
  resetContexts[];
- .ptrun.buffers::`history`realtime!(sourceTemplate;sourceTemplate);
+ .ptrun.hBuffer::.ptinput.templates;
+ .ptrun.rBuffer::.ptinput.templates;
+ .ptrun.rowCounts::`history`realtime!0 0j;
+ .ptrun.workLists::`history`realtime!(emptyWork;emptyWork);
+ .ptrun.workIndex::`history`realtime!0 0j;
  .ptrun.prepared::`history`realtime!00b;
  .ptrun.bufferOffsets::`history`realtime!0 0j;
- .ptrun.deadlines::`history`realtime!(.z.p+period `history;.z.p+period `realtime);
+ .ptrun.deadlines::`history`realtime!2#0Np;
  .ptrun.historyScope::`symbol$();
  .ptrun.historyOpen::0b;
  .ptrun.historyChanged::0b;
@@ -139,7 +155,7 @@ start:{[overrides;calendarBySec]
  .ptrun.timings::(key timings)!(count timings)#0j;
  .ptrun.lastKind::`history;
  checkBudget cfg[`workReserveBytes];
- .z.ts::{[unused] .ptrun.onTimer[]};
+ .z.ts::{[time_] .ptrun.onTimer[]};
  system "t ",string cfg[`timerTickMs];
  .ptrun.active::1b;
  1b
@@ -151,12 +167,13 @@ beginHistory:{[scope]
  checkActive[];
  .ptdb.must[(not historyOpen) and 0=count job;"KDB-X: operation already open"];
  .ptdb.must[validity[`phase] in `valid`cleared;"KDB-X: resume maintenance first"];
+ .ptdb.must[0=count validity[`dirty];"KDB-X: finish graph publication first"];
  .ptdb.must[scope[`mode] in `append`change;"KDB-X: invalid history mode"];
  secs:scope[`secids];
  .ptdb.must[(11h=type secs) and 0<count secs;"KDB-X: explicit scope required"];
- .ptdb.must[all secs in key calendars;"KDB-X: unknown instrument"];
- .ptdb.must[not any secs in (buffers `realtime)[`secid];"KDB-X: drain same-series realtime first"];
- if[(validity[`phase]=`cleared) or scope[`mode]=`change;.ptdb.must[0=count buffers `realtime;"KDB-X: drain realtime first"]];
+ .ptdb.must[all secs in ((key calendars),.ptgraph.assets markets);"KDB-X: unknown instrument"];
+ .ptdb.must[not any secs in pendingSecs `realtime;"KDB-X: drain same-series realtime first"];
+ if[(validity[`phase]=`cleared) or scope[`mode]=`change;.ptdb.must[0=rowCounts `realtime;"KDB-X: drain realtime first"]];
  .ptrun.historyScope::distinct secs;
  .ptrun.historyMode::scope[`mode];
  .ptrun.historyOpen::1b;
@@ -164,26 +181,33 @@ beginHistory:{[scope]
  .ptrun.finishing::0b;
  `accepted
  };
+/ Период начинается с первой принятой строки. При нехватке общей памяти
+/ будим непустые очереди. Клиент повторяет только непринятую порцию.
 offer:{[kind;table;rows]
  checkActive[];
  .ptdb.must[kind in `history`realtime;"KDB-X: unknown buffer"];
- .ptdb.must[table=`moex_candles_1m;"KDB-X: source not enabled"];
+ .ptdb.must[(-11h=type table) and table in key .ptdb.definitions;"KDB-X: unknown source"];
  if[(0<count job) or prepared kind;:`status`accepted!(`busy;0j)];
+ if[not validity[`phase] in `valid`cleared;:`status`accepted!(`busy;0j)];
  if[(kind=`realtime) and ((validity[`phase]<>`valid) or (historyOpen and historyMode=`change));:`status`accepted!(`busy;0j)];
- .ptinput.validateRows[sourceTemplate;calendars;rows];
+ .ptinput.validateRows[kind;table;calendars;rows];
  if[0=count rows;:`status`accepted!(`accepted;0j)];
  secs:distinct rows[`secid];
- .ptinput.validateCalendarRows[calendars;rows];
- .ptdb.must[all rows[`ingest_priority]=$[kind=`history;0x01;0x00];"KDB-X: priority/route mismatch"];
+ if[table in plan[`batch][`targets];
+  .ptdb.must[all secs in .ptgraph.activeSecs markets;"KDB-X: extended calendar required for this scale"];
+  .ptgraph.validateBars[markets;table;rows]];
  if[kind=`history;.ptdb.must[historyOpen and (not finishing) and all secs in historyScope;"KDB-X: history not accepting"]];
  if[(kind=`realtime) and historyOpen;.ptdb.must[not any secs in historyScope;"KDB-X: same-series history open"]];
- .ptdb.must[not any secs in (buffers otherKind kind)[`secid];"KDB-X: same series pending in other buffer"];
- if[((count rows)+count buffers kind)>limit kind;
-  if[count buffers kind;.ptrun.deadlines[kind]:.z.p];
+ if[rowCounts otherKind kind;
+  .ptdb.must[not any secs in pendingSecs otherKind kind;"KDB-X: same series pending in other buffer"]];
+ estimate:(config[`workReserveBytes])+.ptinput.inputBytes[table;rows];
+ if[(estimate+(.Q.w[])[`used])>config[`totalMaxBytes];
+  .ptdb.must[0<sum value rowCounts;"KDB-X: input cannot fit available heap budget"];
+  .ptrun.deadlines[where rowCounts>0]:.z.p;
   :`status`accepted!(`busy;0j)];
- checkBudget (config[`workReserveBytes])+sourceBytes*count rows;
- .ptrun.buffers[kind],:rows;
- if[(count buffers kind)>=limit kind;.ptrun.deadlines[kind]:.z.p];
+ if[0=rowCounts kind;.ptrun.deadlines[kind]:.z.p+period kind];
+ $[kind=`history;.ptrun.hBuffer[table],:rows;.ptrun.rBuffer[table],:rows];
+ .ptrun.rowCounts[kind]+:count rows;
  `status`accepted!(`accepted;count rows)
  };
 offerHistory:{[table;rows] offer[`history;table;rows]};
@@ -191,21 +215,44 @@ offerRealtime:{[table;rows;closure]
  .ptdb.must[closure=`final;"KDB-X: preview not implemented"];
  offer[`realtime;table;rows]
  };
-/ Замораживаем буфер. При глобальном изменении сначала invalid + очистка,
-/ потом запись источников; ни одной формулы до окончания истории.
+/ Курсор охватывает физическую таблицу. У общих таблиц все блоки secid
+/ объединяются одной перестановкой. У сегментов разделитель — инструмент и месяц.
+workFor:{[name;rows]
+ if[0=count rows;:emptyWork];
+ starts:enlist 0j;
+ if[name in .ptdb.segmentedTables;
+  ts:rows[.ptdb.definitions[name][`eventTimeColumn]];
+  starts:where (differ rows[`secid]) or differ .ptdb.marketMonth ts];
+ ([] name:(count starts)#name;lo:starts;size:((1 _ starts),count rows)-starts)
+ };
 prepareBuffer:{[kind]
  if[prepared kind;:1b];
- raw:buffers kind;
+ raw:buffer kind;
  checkBudget config[`workReserveBytes];
  t0:.z.p;
- r:.ptinput.preflight[sourceTemplate;raw];
+ names:(key raw) where 0<count each value raw;
+ result:.ptinput.templates;
+ tasks:emptyWork;
+ change:0b;
+ i:0;
+ while[i<count names;
+  name:names i;
+  r:.ptinput.preflight[name;raw name];
+  result[name]:r[`rows];
+  tasks,:workFor[name;r[`rows]];
+  change:change or r[`change];
+  i+:1];
  recordTime[`prepare;t0];
- if[r[`change];
+ if[change;
   .ptdb.must[(kind=`history) and historyMode=`change;"KDB-X: historical change requires explicit change scope"];
-  .ptdb.must[0=count buffers `realtime;"KDB-X: drain realtime before global change"];
+  .ptdb.must[0=rowCounts `realtime;"KDB-X: drain realtime before global change"];
   if[validity[`phase]=`valid;startClear[]]];
- .ptrun.noops+:(count raw)-count r[`rows];
- .ptrun.buffers[kind]:r[`rows];
+ n:sum tasks[`size];
+ .ptrun.noops+:(rowCounts kind)-n;
+ setBuffer[kind;result];
+ .ptrun.rowCounts[kind]:n;
+ .ptrun.workLists[kind]:tasks;
+ .ptrun.workIndex[kind]:0j;
  .ptrun.prepared[kind]:1b;
  .ptrun.bufferOffsets[kind]:0j;
  .ptrun.deadlines[kind]:.z.p;
@@ -214,7 +261,8 @@ prepareBuffer:{[kind]
 / Холодное восстановление: один шаг чтения и расчёта, никакой записи.
 / Контекст job привязан к инструменту и границе, не продвигает физическую историю.
 startRestore:{[kind;sec;bound]
-  .ptrun.restoreJobs[kind]:`secid`bound`cursor`state!(sec;bound;2020.12.31D21:00:00.000000000;dispatch.initial plan);
+ jobState:`secid`bound`cursor`state!(sec;bound;2020.12.31D21:00:00.000000000;initialState plan);
+ @[`.ptrun.restoreJobs;kind;:;jobState];
  1b
  };
 restoreStep:{[kind]
@@ -228,7 +276,7 @@ restoreStep:{[kind]
  rows:page[`rows];
  ctx:j[`state];
  if[count rows;
-  r:dispatch.calculate[plan;`scale`rows`calendar!(`$"1m";rows;calendars sec);ctx];
+  r:calculateMinute[plan;`scale`rows`calendar!(`$"1m";rows;calendars sec);ctx];
   ctx:r[`state];
   .ptrun.restoreCalls+:1];
  .ptdb.must[page[`next]>j[`cursor];"KDB-X: restore cursor stalled"];
@@ -244,7 +292,7 @@ restoreStep:{[kind]
  0b
  };
 contextReady:{[kind;sec;bound]
- if[null bound;rememberContext[sec;dispatch.initial plan];:1b];
+ if[null bound;rememberContext[sec;initialState plan];:1b];
  if[sec in key contexts;if[(contexts sec)[`boundary]~bound;:1b]];
  if[0=count restoreJobs kind;startRestore[kind;sec;bound]];
  0b
@@ -263,57 +311,74 @@ appendPage:{[part;out]
  recordTime[`lifecycle;t0];
  count out
  };
-rawRows:{[rows]
- d:.ptdb.definitions[`moex_candles_1m];
- t:d[`template];
- fs:.ptwrite.outputFields `moex_candles_1m;
- vals:{[n;v] n#first v}[count rows;] each (flip t) fs;
+rawRows:{[name;rows]
+ d:.ptdb.definitions name;
+ fs:.ptwrite.outputFields name;
+ if[0=count fs;:rows];
+ vals:{[n;v] n#first v}[count rows;] each (flip d[`template]) fs;
  flip (flip rows),fs!vals
  };
-/ Общий индекс для вставки/замены. Старые и новые ключи объединяются один раз.
-/ Структурная операция ограничена физической месячной частью, не всей базой.
 mergePage:{[rows;part]
  part:withVerifyLimit part;
- checkBudget (config[`workReserveBytes])+64j*(part[`rows]+count rows);
- old:get .Q.dd[part[`dir];`begin];
- newTimes:rows[`begin];
- ts:asc distinct old,newTimes;
- oi:old?ts;
- ni:newTimes?ts;
- ni[where ni=count newTimes]:-1j;
- oi[where oi=count old]:0Nj;
+ checkBudget (config[`workReserveBytes])+128j*(part[`rows]+count rows);
+ idx:.ptwrite.mergeIndex[part;rows];
  fs:cols .ptdb.definitions[part[`name]][`template];
- checkBudget (config[`workReserveBytes])+64j*count ts;
  t0:.z.p;
- .ptlife.beginMutation[part;`replace;fs;0j;0j;count ts];
+ .ptlife.beginMutation[part;`swap;fs;0j;0j;count idx];
  recordTime[`lifecycle;t0];
  t0:.z.p;
- n:.ptwrite.mergeRows[part;rows;oi;ni];
+ .ptwrite.rewrite[part;rows;idx];
  recordTime[`merge;t0];
  t0:.z.p;
  .ptlife.commitMutation part[`volume];
  recordTime[`lifecycle;t0];
- n
+ count rows
  };
-writePage:{[kind;rows]
+/ Перед первой физической записью сохраняем область зависимых расчётов.
+/ При остановке между источниками и результатом можно повторить работу.
+markDirty:{[secs;name;stamp]
+ if[0=count secs;:1b];
+ v:validity;
+ v[`dirty]:distinct v[`dirty],secs;
+ delta:v[`changes];
+ i:0;
+ while[i<count secs;
+  sec:secs i;
+  ix:where (delta[`secid]=sec) and delta[`source]=name;
+  if[count ix;delta[first ix;`stamp]:stamp&delta[`stamp] first ix];
+  if[0=count ix;delta,:enlist `secid`source`stamp!(sec;name;stamp)];
+  i+:1];
+ if[delta~v[`changes];:1b];
+ v[`changes]:delta;
+ .ptlife.writeValidity[.ptdb.activeVolume;v];
+ .ptrun.validity::v;
+ 1b
+ };
+writePage:{[kind;name;rows]
  checkBudget config[`workReserveBytes];
  sec:first rows[`secid];
- bound:.ptread.boundary series[sec;1j];
- good:validity[`phase]=`valid;
- if[good;if[not contextReady[kind;sec;bound];:0j]];
- part:.ptwrite.preparePart[sec;.ptdb.marketMonth first rows[`begin]];
- if[not good;
-  if[(not null bound) and (first rows[`begin])<=bound;
-   info:.ptwrite.partInfo[part[`table];part[`dir]];
-   mergePage[rows;info];
-   .ptrun.committed+:count rows;
-   :count rows];
-  appendPage[part;rawRows rows];
-  .ptrun.committed+:count rows;
-  :count rows];
+ field:.ptdb.definitions[name][`eventTimeColumn];
+ mth:$[name in .ptdb.commonTables;0Nm;.ptdb.marketMonth first rows[field]];
+ minute:(name=`moex_candles_1m) and validity[`phase]=`valid;
+ if[minute;
+  bound:.ptread.boundary series[sec;1j];
+  if[not contextReady[kind;sec;bound];:0j]];
+ part:.ptwrite.preparePart[name;sec;mth];
+ if[validity[`phase]=`valid;
+  secs:.ptgraph.dependents[plan;markets;name;distinct rows[`secid]];
+  markDirty[secs;name;min rows[field]]];
+ direct:.ptwrite.canAppend name;
+ if[direct;
+  ts:get .Q.dd[part[`dir];field];
+  if[count ts;direct:(first rows[field])>last ts];
+  ts:()];
+ if[not minute;
+  if[direct;:appendPage[part;rawRows[name;rows]]];
+  :mergePage[rows;.ptwrite.partInfo[name;part[`dir]]]];
+ .ptdb.must[direct;"KDB-X: unexpected M1 overlap"];
  ctx:contexts sec;
  t0:.z.p;
- r:dispatch.calculate[plan;`scale`rows`calendar!(`$"1m";rows;calendars sec);ctx];
+ r:calculateMinute[plan;`scale`rows`calendar!(`$"1m";rows;calendars sec);ctx];
  recordTime[`calculate;t0];
  .ptrun.calcCalls+:1;
  fs:cols .ptdb.definitions[`moex_candles_1m][`template];
@@ -322,44 +387,40 @@ writePage:{[kind;rows]
  out:flip fs!outputValues fs;
  n:appendPage[part;out];
  rememberContext[sec;r[`state]];
- .ptrun.committed+:n;
  n
  };
-/ Один flush: один физический месяц/серия/страница либо один шаг подготовки.
-/ Оставшиеся строки не проходят повторный preflight. Срок другого буфера неизменен.
 flush:{[kind]
  checkActive[];
  .ptdb.must[kind in `history`realtime;"KDB-X: invalid buffer"];
  if[0<count job;:0j];
- if[0=count buffers kind;resetBuffer kind;:0j];
+ if[0=rowCounts kind;resetBuffer kind;:0j];
  if[(kind=`realtime) and validity[`phase]<>`valid;:0j];
  if[0<count restoreJobs kind;restoreStep kind;:0j];
  prepareBuffer kind;
  if[0<count job;:0j];
- rows:buffers kind;
- if[0=count rows;resetBuffer kind;:0j];
- / Замороженный буфер уже сгруппирован preflight по инструменту и месяцу.
- / Передаём ограниченный A3-срез, остаток НЕ копируем. До полного сброса
- / хранится исходный ограниченный снимок и один числовой курсор.
- lo:bufferOffsets kind;
- n:config[`pageRows]&((count rows)-lo);
- page:(lo;n) sublist rows;
- sec:first page[`secid];
- mth:.ptdb.marketMonth first page[`begin];
- mismatch:where (page[`secid]<>sec) or mth<>.ptdb.marketMonth page[`begin];
- if[count mismatch;page:(first mismatch)#page];
- done:writePage[kind;page];
+ if[0=rowCounts kind;resetBuffer kind;:0j];
+ task:(workLists kind) workIndex kind;
+ name:task[`name];
+ t:(buffer kind) name;
+ rows:(task[`lo];task[`size]) sublist t;
+ done:writePage[kind;name;rows];
  if[done=0;:0j];
+ .ptdb.must[done=count rows;"KDB-X: incomplete write"];
  if[kind=`history;.ptrun.historyChanged::1b];
+ .ptrun.committed+:done;
  .ptrun.bufferOffsets[kind]+:done;
- if[(bufferOffsets kind)=count rows;resetBuffer kind];
+ .ptrun.workIndex[kind]+:1;
+ if[(bufferOffsets kind)=rowCounts kind;resetBuffer kind];
  done
  };
 resetBuffer:{[kind]
- .ptrun.buffers[kind]:sourceTemplate;
+ setBuffer[kind;.ptinput.templates];
+ .ptrun.rowCounts[kind]:0j;
+ .ptrun.workIndex[kind]:0j;
+ .ptrun.workLists[kind]:emptyWork;
  .ptrun.prepared[kind]:0b;
  .ptrun.bufferOffsets[kind]:0j;
- .ptrun.deadlines[kind]:.z.p+period kind;
+ .ptrun.deadlines[kind]:0Np;
  1b
  };
 / finishHistory — запрос завершения, НЕ синхронный цикл. step продолжает работу.
@@ -372,9 +433,10 @@ finishHistory:{[]
  };
 completeHistory:{[]
  if[not (historyOpen and finishing);:0b];
- if[count buffers `history;:0b];
+ if[rowCounts `history;:0b];
  if[(validity[`phase]=`cleared) and historyChanged;startRecalc[];:0b];
  if[not validity[`phase] in `valid`cleared;:0b];
+ if[(validity[`phase]=`valid) and 0<count validity[`dirty];startGraph[];:0b];
  .ptrun.historyOpen::0b;
  .ptrun.historyChanged::0b;
  .ptrun.finishing::0b;
@@ -384,7 +446,7 @@ completeHistory:{[]
 abortHistory:{[]
  checkActive[];
  .ptdb.must[historyOpen and 0=count job;"KDB-X: cannot abort active maintenance"];
- dropped:(count buffers `history)-bufferOffsets `history;
+ dropped:(rowCounts `history)-bufferOffsets `history;
  resetBuffer `history;
  resetContexts[];
  .ptrun.historyOpen::0b;
@@ -397,8 +459,8 @@ abortHistory:{[]
 / Один исполнитель. При двух готовых буферах чередуем, начиная с realtime.
 / Это выбранная простая политика справедливости для стенда; не измеренный оптимум.
 chooseKind:{[]
- h:(0<count buffers `history) and ((.z.p>=deadlines `history) or finishing);
- r:(validity[`phase]=`valid) and (0<count buffers `realtime) and .z.p>=deadlines `realtime;
+ h:(0<rowCounts `history) and ((.z.p>=deadlines `history) or finishing);
+ r:(validity[`phase]=`valid) and (0<rowCounts `realtime) and .z.p>=deadlines `realtime;
  if[h and r;:$[lastKind=`realtime;`history;`realtime]];
  $[r;`realtime;h;`history;`]
  };
@@ -408,11 +470,13 @@ step:{[]
   k:job[`kind];
   if[k=`clear;:clearStep[]];
   if[k=`recalculate;:recalcStep[]];
+  if[k=`graph;:graphStep[]];
+  if[k=`invalidate;:invalidateStep[]];
   if[k=`delete;:deleteStep[]];
   '"KDB-X: unknown maintenance operation"];
  if[not validity[`phase] in `valid`cleared;:`resumeRequired];
  / Завершение уже опустевшей истории не должно голодать за realtime.
- if[(historyOpen and finishing) and 0=count buffers `history;
+ if[(historyOpen and finishing) and 0=rowCounts `history;
   if[completeHistory[];:`committed];
   :`pending];
  k:chooseKind[];
@@ -421,6 +485,7 @@ step:{[]
   flush k;
   :`pending];
  if[historyOpen and finishing;completeHistory[];:`pending];
+ if[(not historyOpen) and (validity[`phase]=`valid) and 0<count validity[`dirty];:startGraph[]];
  `idle
  };
 / Ошибка таймера не маскирует незавершённую запись. Остановить новые команды.
@@ -438,6 +503,6 @@ stop:{[]
  1b
  };
 status:{[]
- `active`databaseReady`validity`historyOpen`finishing`pending`bufferRows`deadlines`committed`noops`calcCalls`restoreCalls`maintenance`timingsNs`memory`lastError!(active;.ptdb.ready;validity;historyOpen;finishing;$[active;`history`realtime!((count each value buffers)-value bufferOffsets);()];$[active;`history`realtime!count each value buffers;()];deadlines;committed;noops;calcCalls;restoreCalls;$[0<count job;`kind`partIndex#job;()];timings;.Q.w[];lastError)
+ `active`databaseReady`outputsReady`validity`historyOpen`finishing`pending`bufferRows`deadlines`committed`noops`calcCalls`restoreCalls`maintenance`timingsNs`memory`lastError!(active;.ptdb.ready;$[active;.ptdb.ready and (validity[`phase]=`valid) and 0=count validity[`dirty];0b];validity;historyOpen;finishing;$[active;rowCounts-bufferOffsets;()];$[active;rowCounts;()];deadlines;committed;noops;calcCalls;restoreCalls;$[0<count job;`kind`partIndex#job;()];timings;.Q.w[];lastError)
  };
 \d .

@@ -31748,6 +31748,83 @@
         "implemented": true,
         "scale": "1m"
       }
-    ]
+    ],
+    "batch": {
+      "version": 1,
+      "mode": "candidate",
+      "patternParameters": "0.1",
+      "inputs": [
+        {
+          "table": "moex_candles_1m",
+          "start": "src.ISS_1m"
+        },
+        {
+          "table": "moex_candles_5m",
+          "start": "bar.5m"
+        },
+        {
+          "table": "moex_candles_1h",
+          "start": "src.ISS_1h"
+        },
+        {
+          "table": "moex_candles_4h",
+          "start": "src.H4_assembly_input"
+        },
+        {
+          "table": "moex_candles_1d",
+          "start": "src.ISS_1d"
+        },
+        {
+          "table": "moex_trade_stats_5m_stock",
+          "start": "src.moex_trade_stats_5m_stock"
+        },
+        {
+          "table": "moex_trade_stats_5m_futures",
+          "start": "src.moex_trade_stats_5m_futures"
+        },
+        {
+          "table": "moex_ob_stats_5m_stock",
+          "start": "src.moex_ob_stats_5m_stock"
+        },
+        {
+          "table": "moex_ob_stats_5m_futures",
+          "start": "src.moex_ob_stats_5m_futures"
+        },
+        {
+          "table": "moex_order_stats_5m_stock",
+          "start": "src.moex_order_stats_5m_stock"
+        },
+        {
+          "table": "moex_futoi_5m",
+          "start": "src.moex_futoi_5m"
+        },
+        {
+          "table": "moex_hi2_daily_stock",
+          "start": "src.moex_hi2_daily_stock"
+        },
+        {
+          "table": "moex_hi2_daily_futures",
+          "start": "src.moex_hi2_daily_futures"
+        },
+        {
+          "table": "moex_megaalerts_stock",
+          "start": "src.moex_megaalerts_stock"
+        },
+        {
+          "table": "moex_megaalerts_futures",
+          "start": "src.moex_megaalerts_futures"
+        }
+      ],
+      "targets": [
+        "moex_candles_5m",
+        "moex_candles_1h",
+        "moex_candles_4h",
+        "moex_candles_1d"
+      ],
+      "shapeTables": [
+        "4h",
+        "1d"
+      ]
+    }
   }
 }
