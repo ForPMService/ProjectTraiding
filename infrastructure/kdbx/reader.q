@@ -50,6 +50,19 @@ edgeTime:{[name;sec;newest]
   i+:1];
  0Np
  };
+/ Последняя сохранённая минута строго до cutTime. Не читаем значения признаков.
+before:{[sec;cutTime]
+ ms:reverse months sec;
+ ms:ms where ms<=.ptdb.marketMonth cutTime;
+ i:0;
+ while[i<count ms;
+  dir:.ptdb.tableDir[.ptdb.activeVolume;`moex_candles_1m;sec;ms i];
+  b:get .Q.dd[dir;`begin];
+  pos:b binr cutTime;
+  if[pos>0;:b pos-1];
+  i+:1];
+ 0Np
+ };
 boundary:{[series]
  checkSeries series;
  edgeTime[series[`table];series[`secid];1b]

@@ -52,24 +52,23 @@ pathExists:{not ()~key x};
 isDir:{11h=type key x};
 pathText:{1 _ string x};
 
-/ Корень тома задаёт администратор при запуске, НЕ клиент загрузчика.
-/ Абсолютный путь без конца '/', пробелов, управляющих символов и компонентов . / .. .
+/ Единый корень V001. Путь от клиента или из окружения не выбирает другую базу.
 checkVolume:{[vol]
- must[-11h=type vol;"KDB-X: volume must be a file symbol"];
- txt:string vol;
- must[(count txt)>2;"KDB-X: volume cannot be filesystem root"];
- must[":/"~2#txt;"KDB-X: absolute volume path is required"];
- must["/"<>last txt;"KDB-X: trailing slash in volume"];
- must[all txt in ":/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-.";"KDB-X: unsafe volume path"];
- must[not any (".";"..";"") in 1 _ "/" vs pathText vol;"KDB-X: invalid volume component"];
+ must[vol~`:/data;"KDB-X: expected /data"];
+ must[not validationPending;"KDB-X: approved V001 required"];
  vol
  };
-
-/ Все JOIN-пути — штатная .Q.dd. Завершающий / добавляется только для splayed set/get.
-dbDir:{.Q.dd[x;`db]};
-segmentDir:{.Q.dd[x;`segments]};
-stageDir:{.Q.dd[x;`$"staging$"]};
-migrationDir:{.Q.dd[x;`$"migrations$"]};
+/ Вызывается до захвата блокировки записи. Пока идёт публикация, ready временно равен 0b.
+requireOpen:{[]
+ must[ready;"KDB-X: database not ready"];
+ checkVolume activeVolume;
+ 1b
+ };
+dbDir:{.Q.dd[checkVolume x;`db]};
+segmentDir:{.Q.dd[checkVolume x;`segments]};
+stageDir:{.Q.dd[checkVolume x;`$"staging$"]};
+migrationDir:{.Q.dd[checkVolume x;`$"migrations$"]};
+lifeDir:{.Q.dd[checkVolume x;`$"lifecycle$"]};
 parFile:{.Q.dd[dbDir x;`par.txt]};
 symFile:{.Q.dd[x;`sym]};
 
@@ -136,10 +135,9 @@ tableDir:{[vol;name;sec;mth]
  };
 
 / Тип физического столбца: symbol -> enum домена sym (20h); текст -> anymap (77h).
-/ Для пустого общего списка допускаем пустое нативное представление 0h, но совместимость
-/ последующей дописи проверяется отдельно перед введением писателя (см. init.q).
+/ Пустой общий список допускается в нативном представлении 0h.
 / Атрибут проверяем по реальному физическому вектору, а не по meta логической таблицы.
-/ Сам атрибут не доказывает правильность группировки данных: это обязанность будущего писателя.
+/ Сам атрибут не доказывает правильность группировки данных: это обязанность писателя.
 / Функция возвращает только длину; ссылки на отображённый файл не удерживаются в реестре.
 checkColumn:{[dir;col;expected;attrCol;attrKind]
  p:.Q.dd[dir;col];
@@ -267,7 +265,7 @@ writePar:{[vol;roots]
 / При ошибке ready остаётся 0b: продолжать работу через этот API нельзя до проверки.
 / После успешной новой части вызвать .ptdb.refreshDb[] (можно один раз после группы).
 ensurePart:{[sec;mth]
- must[ready;"KDB-X: database is not ready"];
+ requireOpen[];
  vol:activeVolume;
  / Проверяем имя инструмента и месяц, даже если на диске уже есть нужная часть.
  partName:monthName mth;

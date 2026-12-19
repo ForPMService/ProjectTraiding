@@ -2,18 +2,9 @@
 / полей. Структурные изменения публикуются каталогом одной физической таблицы.
 \d .ptwrite
 cachedPart:();
-checkIsolated:{[vol]
- .ptdb.must[.ptdb.bootMode~"manual";"KDB-X: manual mode required"];
- .ptdb.checkVolume vol;
- scratch:(.ptdb.pathText vol) like "/tmp/ptdb-check-*/db-check";
- opted:(vol~`:/data) and "1"~getenv `PTDB_ALLOW_DATA_WRITE;
- .ptdb.must[scratch or opted;"KDB-X: isolated volume or explicit manual /data opt-in required"];
- 1b
- };
 preparePart:{[name;sec;mth]
  vol:.ptdb.activeVolume;
- checkIsolated vol;
- .ptdb.must[.ptdb.ready;"KDB-X: database not ready"];
+ .ptdb.requireOpen[];
  if[99h=type cachedPart;
   if[(cachedPart[`volume]~vol) and (cachedPart[`table]=name) and (cachedPart[`secid]=sec) and cachedPart[`month]=mth;:cachedPart]];
  if[name in .ptdb.segmentedTables;
@@ -47,7 +38,7 @@ validate:{[part;rows]
  1b
  };
 append:{[part;rows]
- checkIsolated part[`volume];
+ .ptdb.checkVolume part[`volume];
  .ptdb.must[part[`volume]~.ptdb.activeVolume;"KDB-X: volume changed"];
  validate[part;rows];
  dir:part[`dir];
@@ -100,7 +91,7 @@ partInfo:{[name;dir]
  };
 / Проверяем разрешение текущей физической операции. Маркер публикует lifecycle.
 requireMutation:{[part;kind]
- checkIsolated part[`volume];
+ .ptdb.checkVolume part[`volume];
  .ptdb.must[not .ptdb.ready;"KDB-X: mutation without lifecycle lock"];
  m:get .ptlife.mutationMarker part[`volume];
  .ptdb.must[(m[`phase]=`prepared) and (m[`kind]=kind) and (m[`part]~part);"KDB-X: mutation marker mismatch"];

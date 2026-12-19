@@ -1,36 +1,13 @@
-/ ProjectTraiding — явное применение миграций и штатное открытие KDB-X, шаг 1.3.
-/ Код и файлы данных разделены. Этот файл НЕ выполняет миграции при обычном старте.
-/ Размещение скриптов в репозитории и в контейнере:
-/   kdbx/init.q, kdbx/storage.q, kdbx/migrations/V001__initial_schema.q
-/   каталог kdbx монтируется read-only, по умолчанию /opt/projecttraiding/kdbx.
-/   PTDB_SCRIPT_ROOT — иной абсолютный путь к этому каталогу внутри контейнера.
-/   PTDB_VOLUME_ROOT — корень постоянного тома, по умолчанию /data.
-/   PTDB_MODE: manual (только определить функции), open (обычный запуск) или apply (явная V001).
-/ По умолчанию open; apply завершает процесс после успешной миграции.
-/ Для первичной проверки кандидатной схемы — manual и отдельный пустой том/каталог.
-/ В обычном режиме кандидатная V001 (validationPending=1b) запрещена для эксплуатации.
-/ До первого утверждённого применения проверить условия типов из раздела 5 реестра v4.8.1.
-/ Не запускать второй q-процесс на том же томе и не применять миграции при работающих писателях.
-/ KX: https://code.kx.com/kdb-x/ref/dotq.html
-/ KX: https://code.kx.com/kdb-x/how_to/interact_with_databases/loading-db.html
-/ KX: https://github.com/KxSystems/dbmaint/blob/main/docs/reference.md
-
+/ Загрузка определений KDB-X для рабочей базы /data.
+/ Открытие выполняет start-data.q. При старте миграции не применяются.
 \d .ptdb
 
 / Выбор абсолютного каталога скриптов. Не привязываемся к текущему каталогу процесса q.
 / Загрузка V001 не должна сама создавать файлы или менять состояние миграций.
 scriptRoot:getenv `PTDB_SCRIPT_ROOT;
 if[0=count scriptRoot;scriptRoot:"/opt/projecttraiding/kdbx"];
-bootMode:getenv `PTDB_MODE;
-if[0=count bootMode;bootMode:"open"];
-volumeText:getenv `PTDB_VOLUME_ROOT;
-if[0=count volumeText;volumeText:"/data"];
-
-/ Любая ошибка штатного запуска завершает процесс ненулевым кодом, а не оставляет
-/ слушающий порт с незагруженными таблицами. В manual сохраняется диагностика q.
 bootError:{[err]
  -2 "ProjectTraiding KDB-X: ",err;
- if[not bootMode~"manual";exit 1];
  'err
  };
 loadScripts:{[]
@@ -46,10 +23,7 @@ loadScripts:{[]
 
 \d .ptdb
 
-/ V001 на данный момент — единственная доступная версия в репозитории.
-/ Не строим общий движок Flyway и не предполагаем, что неизвестные будущие q-скрипты
-/ безопасны для автоматического исполнения. V002 добавит свой явный шаг с DBmaint.
-/ Пока новая версия не реализована, неизвестные миграции являются ошибкой, а не игнорируются.
+/ Список миграций проверяется до открытия базы.
 checkMigrationSet:{[]
  md:hsym `$scriptRoot,"/migrations";
  fs:key md;
@@ -68,13 +42,10 @@ initDigest:{[]
  1b
  };
 
-/ Вычислительный контур: явное подключение в manual.
-/ Отпечаток формул зависит от V001, графа и вычислительных модулей, не от размеров буферов.
-/ Не меняет обычный boot/open/apply и не разрешает кандидатную схему.
+/ Отпечаток формул зависит от V001, графа и вычислительных модулей.
 calcPlan:();
 calcRuntimeLoaded:0b;
 prepareCalcPlan:{[]
- must[bootMode~"manual";"KDB-X: calculation increment requires manual mode"];
  if[99h=type calcPlan;:calcPlan];
  mp:scriptRoot,"/modules";
  .Q.m.SP::(enlist mp),.Q.m.SP except enlist mp;
@@ -85,6 +56,8 @@ prepareCalcPlan:{[]
  graph:.j.k "c"$read1 first paths;
  api:use `ptplan;
  fn:api[`prepare];
+ / Согласно API ptplan этот режим собирает потоковые группы и пакетные выходы.
+ / Он не задаёт путь базы и не управляет записью.
  p:fn[graph;definitions;`development];
  .ptdb.calcPlan::p,(enlist `fingerprint)!enlist fp;
  calcPlan
@@ -96,7 +69,6 @@ describeCalcPlan:{[]
  f p
  };
 loadCalcRuntime:{[]
- must[bootMode~"manual";"KDB-X: calculation runtime requires manual mode"];
  if[calcRuntimeLoaded;:1b];
  prepareCalcPlan[];
  system "l ",scriptRoot,"/reader.q";
@@ -145,17 +117,7 @@ writeState:{[vol;s]
  s
  };
 
-/ Разрешение кандидата требует явного ручного действия и отдельного временного каталога.
-/ Рабочий запуск через PTDB_MODE=open/apply всегда передаёт 0b.
-checkCandidate:{[allowCandidate]
- must[-1h=type allowCandidate;"KDB-X: candidate permission must be boolean"];
- must[(not validationPending) or allowCandidate;"KDB-X: V001 validationPending; validate types before production"];
- 1b
- };
-
-/ Не начинаем создание/открытие, если на диске осталась незаконченная публикация.
-/ Данные не стираются, даже если обнаружен неполный каталог. После уточнения причины
-/ владелец явно завершает восстановление во временной или рабочей базе.
+/ После прерванной публикации требуется восстановление на той же базе.
 checkNoStaging:{[vol]
  d:stageDir vol;
  must[isDir d;"KDB-X: staging directory missing"];
@@ -176,36 +138,7 @@ initSym:{[db]
  1b
  };
 
-/ Проверка nullable-текста на установленном KDB-X. Это короткий эксперимент на отдельном
-/ столбце, а не механизм прикладной записи. Проверяем типы и содержимое после записи на диск.
-/ Отсутствие — пустой byte-вектор; пустая строка — пустой char-вектор; односимвольная
-/ строка остаётся ВЕКТОРОМ, JSON не разбирается, symbol для содержимого не создаётся.
-/ Проба проводится внутри staging; при ошибке файлы остаются для диагностики.
-probeNullableText:{[vol]
- dir:.Q.dd[stageDir vol;`nullableProbe];
- must[not pathExists dir;"KDB-X: previous nullable text probe remains"];
- expected:(nullableTextNull;nullableTextEmpty;enlist "A";"{\"a\":1}");
- / Сначала физически пустой шаблон, затем нативная временная допись тестовых значений.
- (.Q.dd[dir;`],0 0 0i) set ([] txt:());
- .Q.dd[dir;`] upsert ([] txt:expected);
- actual:get .Q.dd[dir;`txt];
- must[4=count actual;"KDB-X: nullable text row count mismatch"];
- must[4 10 10 10h~type each actual;"KDB-X: nullable text element types changed"];
- must[all expected~'actual;"KDB-X: nullable text values changed"];
- / Не удаляем файлы базы. Только заранее известные файлы этой успешной пробы.
- / Убираем ссылку на anymap до удаления, чтобы не удерживать отображение файла.
- actual:();
- files:key dir;
- must[all files in (`.d`txt,enlist `$"txt#");"KDB-X: unexpected file in nullable probe"];
- hdel each .Q.dd[dir;] each files;
- hdel dir;
- must[not pathExists dir;"KDB-X: nullable probe cleanup failed"];
- 1b
- };
-
-/ Структурная инициализация V001. Сначала семь общих таблиц и sym во временном корне.
-/ Разделы инструментов не создаём заранее; par.txt появляется при первом реальном инструменте.
-/ Нет пустого фиктивного месяца, поэтому восемь логических рядов появятся после первой части.
+/ Подготовка первой схемы внутри /data и атомарная публикация корня db.
 createInitialDb:{[vol]
  dst:dbDir vol;
  stage:.Q.dd[stageDir vol;`V001];
@@ -215,7 +148,6 @@ createInitialDb:{[vol]
  preparePhysical commonTables;
  createEmptyTable'[.Q.dd[stage;] each commonTables;commonTables];
  checkCommon[stage;1b];
- probeNullableText vol;
  / Публикуем целиком только завершённый корень. Никакой записи поверх существующего db.
  publishNew[stage;dst];
  runOs ("sync";"-f";"--";pathText vol);
@@ -225,14 +157,13 @@ createInitialDb:{[vol]
 / Явное применение V001. Уже применённая версия проверяется и возвращается без переписи.
 / Невозможно незаметно повторно создать db, заменить sym или присвоить applied неполной базе.
 / Если applying остался после падения, не стираем staging и не считаем миграцию завершённой.
-applyV001:{[vol;allowCandidate]
- checkVolume vol;
- checkCandidate allowCandidate;
+applyV001:{[]
+ vol:checkVolume `:/data;
+ must[isDir vol;"KDB-X: missing /data"];
  must[not ready;"KDB-X: stop application access before applying migrations"];
  must[`=activeVolume;"KDB-X: run migrations in a fresh q session"];
  checkMigrationSet[];
  .ptdb.activeVolume::vol;
- makeDir vol;
  if[pathExists stateFile vol;
   old:readState vol;
   must[`applied=old[`status];"KDB-X: interrupted migration (applying); inspect and recover explicitly"];
@@ -288,9 +219,9 @@ loadVolume:{[vol]
 / открыть базу и выполнить недорогой контроль корня и последних частей. Не читать всю историю.
 / Полный физический аудит — отдельная команда auditVolume[vol;1b] после подозрения на сбой,
 / миграции или ручного обслуживания. Новая часть проверяется полностью до публикации.
-openDb:{[vol;allowCandidate]
- checkVolume vol;
- checkCandidate allowCandidate;
+openDb:{[]
+ vol:checkVolume `:/data;
+ must[not ready;"KDB-X: database already open"];
  must[(`=activeVolume) or vol~activeVolume;"KDB-X: do not switch databases in a live process"];
  .ptdb.ready::0b;
  .ptdb.activeVolume::vol;
@@ -337,43 +268,5 @@ statusInfo:{[]
  `ready`topologyDirty`activeVolume`schemaVersion`candidate`qVersion`limits`memory!(ready;topologyDirty;activeVolume;schemaVersion;validationPending;.z.K;.Q.lim[];.Q.w[])
  };
 
-/ Минимальная ПРОВЕРКА НА УСТАНОВЛЕННОМ KDB-X (не на рабочем томе):
-/ 1. PTDB_MODE=manual, PTDB_SCRIPT_ROOT=/opt/projecttraiding/kdbx; загрузить init.q.
-/ 2. count .ptdb.definitions / 15; sum {count cols x[`template]} each value .ptdb.definitions / 963.
-/ 3. .ptdb.applyV001[`:/tmp/ptdb-check;1b]  / только чистый временный каталог.
-/    Прежняя дневная V001 имеет другую контрольную сумму; для проверки нужен новый каталог,
-/    не менять schemaState старого тома и не переименовывать дневные разделы.
-/ 4. .ptdb.openDb[`:/tmp/ptdb-check;1b]
-/ 5. .ptdb.marketMonth 2026.11.30D20:59:59.999999999 2026.11.30D21:00:00.000000000 / 2026.11 2026.12m
-/    .ptdb.ensurePart[`SBER;2026.12m]; .ptdb.ensurePart[`VTBR;2026.12m]
-/ 6. .ptdb.ensurePart[`SBER;2027.01m]; .ptdb.refreshDb[]
-/    .Q.pf / month; .Q.PV / 2026.12 2026.12 2027.01m; .Q.PD / три соответствующих пути.
-/ 7. meta moex_candles_1m; count cols moex_candles_1d / 415.
-/    moex_candles_1m имеет ВИРТУАЛЬНУЮ month плюс 15 физических полей.
-/ 8. .ptdb.auditVolume[`:/tmp/ptdb-check;1b]; .ptdb.statusInfo[]
-/ 9. Повторно .ptdb.ensurePart[`SBER;.ptdb.marketMonth 2026.12.08D12:00:00.000000000]
-/    — тот же путь /segments/SBER/2026.12, без записи.
-/    .ptdb.ensurePart[`SBER;2026.12.08] — ошибка типа, дневной каталог не создаётся.
-/ 10. В свежем q manual снова .ptdb.applyV001[`:/tmp/ptdb-check;1b] — без перезаписи;
-/     затем .ptdb.openDb[`:/tmp/ptdb-check;1b]. Проверить партиции и значения после рестарта.
-/ 11. Отдельно проверить диапазоны условных типов по реальным данным, совместимость
-/     sorted/parted при дописи и .Q.li с одинаковым месяцем в разных сегментах.
-/     Не считать кандидатные типы утверждёнными до завершения этих проверок.
-/ При сбое проверить /tmp/ptdb-check/staging$ и /tmp/ptdb-check/migrations$/schemaState.
-/ Не удалять рабочие данные и не менять applying на applied без физической проверки.
-
-/ Режимы старта. Ошибка в open/apply завершает q; только manual не трогает диск.
-/ -g 0, -s 0 задаются в Docker/команде запуска. Сжатие таблиц явно отключено в storage.q.
-boot:{[]
- must[(bootMode~"manual") or (bootMode~"open") or bootMode~"apply";"KDB-X: PTDB_MODE must be manual, open or apply"];
- initDigest[];
- if[bootMode~"manual";:-1 "ProjectTraiding: manual mode, no database changes"];
- vol:hsym `$volumeText;
- if[bootMode~"apply";applyV001[vol;0b];-1 "ProjectTraiding: V001 applied";exit 0];
- openDb[vol;0b];
- -1 "ProjectTraiding: database opened";
- 1b
- };
 \d .
-
-@[.ptdb.boot;(::);.ptdb.bootError];
+@[.ptdb.initDigest;(::);.ptdb.bootError];

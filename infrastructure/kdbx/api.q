@@ -1,4 +1,4 @@
-/ Публичный интерфейс приёма V001 и вычислительного графа. Только manual.
+/ Публичный интерфейс приёма V001 и вычислительного графа на /data.
 / Имена команд стабильны внутри комплекта. Внутренние .ptwrite/.ptlife не являются API.
 / Для боевого qIPC отдельная авторизация/разрешённый список будут подключены с .NET.
 \d .ptapi
@@ -20,7 +20,10 @@ route:{[name]
  };
 / Календарь M1 либо профиль с сетками всех масштабов и связью инструмента.
 start:{[overrides;calendarBySec] .ptrun.start[overrides;calendarBySec]};
-/ Историческая операция: scope=`mode`secids!(`append или `change;вектор символов).
+/ История с замещением. Каждая строка задаёт одну пару таблица/инструмент и интервал [from,to).
+/ planHistory ничего не удаляет. beginHistory принимает тот же набор, выбирает режим заново.
+/ Старый словарь разрешён только для чистой дописи без замещения.
+planHistory:{[ranges] .ptrun.planHistory ranges};
 beginHistory:{[scope] .ptrun.beginHistory scope};
 offerHistory:{[table;rows] .ptrun.offerHistory[table;rows]};
 finishHistory:{[] .ptrun.finishHistory[]};
@@ -36,19 +39,19 @@ deleteRange:{[series;fromTs;toTs] .ptrun.deleteRange[series;fromTs;toTs]};
 clearFeatures:{[] .ptrun.clearFeatures[]};
 recalculate:{[] .ptrun.recalculate[]};
 resume:{[] .ptrun.resume[]};
-/ Физическое recovery: новая manual-сессия, до открытия базы и start.
+/ Восстановление до открытия базы и запуска приёма.
 recover:{[vol]
+ .ptdb.checkVolume vol;
+ .ptdb.must[not .ptdb.ready;"KDB-X: recovery requires closed database"];
  .ptdb.must[not .ptrun.active;"KDB-X: fresh session required for recovery"];
  if[.ptdb.pathExists .ptlife.mutationMarker vol;:.ptlife.recoverMutation vol];
  if[.ptdb.pathExists .ptlife.marker vol;:.ptlife.recover vol];
  fs:key .ptdb.stageDir vol;
  if[(count fs)=1;
   if[(first fs) in `appendPrepare.next`mutationMarker.next;
-   .ptwrite.checkIsolated vol;
-   .ptdb.checkVolume vol;
    .ptdb.must[`applied=.ptdb.readState[vol][`status];"KDB-X: schema not applied"];
    hdel .Q.dd[.ptdb.stageDir vol;first fs];
-   .ptdb.openDb[vol;1b];
+   .ptdb.openDb[];
    :1b]];
  '"KDB-X: no supported physical marker; inspect staging"
  };

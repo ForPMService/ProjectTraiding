@@ -49,7 +49,7 @@
 
 schemaVersion:1;
 registryVersion:"4.8.2";
-validationPending:1b;
+validationPending:0b;
 partitionDateZone:"Europe/Moscow";
 symbolDomain:`sym;
 

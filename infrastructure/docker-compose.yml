@@ -148,13 +148,23 @@ services:
     container_name: projecttraiding-kdbx
     restart: unless-stopped
     profiles: [kdbx]
-    command: ["q", "-p", "5010", "-q"]
+    command: ["q", "/opt/projecttraiding/kdbx/start-data.q", "-p", "5010", "-q"]
+    environment:
+      PTDB_MODE: "manual"
+      PTDB_SCRIPT_ROOT: /opt/projecttraiding/kdbx
+      PTDB_VOLUME_ROOT: /data
     ports:
       - "127.0.0.1:5010:5010"
     volumes:
       - type: bind
         source: ${KDBX_LICENSE_PATH:-./secrets/kc.lic}
         target: /run/secrets/kx/kc.lic
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./kdbx
+        target: /opt/projecttraiding/kdbx
         read_only: true
         bind:
           create_host_path: false

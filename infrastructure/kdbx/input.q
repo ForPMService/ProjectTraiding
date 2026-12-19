@@ -5,7 +5,7 @@ calendarPositions:align[`calendarPositions];
 templates:(key .ptdb.definitions)!.ptread.sourceFor each key .ptdb.definitions;
 / Считаем размер типизированных векторов. Текст учитывается отдельно.
 rowWidth:{[t]
- widths:0 4 5 6 7 8 9 10 11 12h!8 1 2 4 8 4 8 1 8 8j;
+ widths:0 4 5 6 7 8 9 10 11 12 14h!8 1 2 4 8 4 8 1 8 8 4j;
  sizes:widths type each value flip t;
  .ptdb.must[not any null sizes;"KDB-X: unsupported source type"];
  sum sizes
@@ -65,6 +65,16 @@ validateRows:{[kind;name;calendars;rows]
   .ptdb.must[all {all validText each x} each (flip rows) fs;"KDB-X: invalid nullable text"]];
  1b
  };
+/ Ограничение каждой строки тем интервалом, который объявлен именно для её пары.
+checkRangeRows:{[scope;name;rows]
+ ix:where scope[`table]=name;
+ ids:(scope[`secid] ix)?rows[`secid];
+ .ptdb.must[all ids<count ix;"KDB-X: undeclared series"];
+ ids:ix ids;
+ stamps:rows[.ptdb.definitions[name][`eventTimeColumn]];
+ .ptdb.must[all (stamps>=scope[`from] ids) and stamps<scope[`to] ids;"KDB-X: row outside replacement range"];
+ distinct ids
+ };
 / P1. Сравнение без погрешности q-match для чисел. Два NULL равны.
 / Вложенные векторы сравниваем по отдельности, различая 0#0x00 и "".
 sameColumn:{[a;b]
@@ -97,7 +107,7 @@ normalizeSeries:{[d;rows]
  t winners
  };
 / Вставка более раннего ключа или смена приоритета закрытой свечи
-/ требует исторической операции change. Разные ключи на вершине независимы.
+/ требует истории с явными границами. Разные ключи на вершине независимы.
 classifyPart:{[name;sec;mth;rows;bound]
  if[null bound;:`rows`change!(rows;0b)];
  d:.ptdb.definitions name;

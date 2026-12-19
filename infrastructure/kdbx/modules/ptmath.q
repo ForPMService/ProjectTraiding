@@ -307,6 +307,12 @@ price4h:{[b]
  z[`up_bar_volume_share_6]:ratio[ma[6;?[null pc;0n;v*c>pc]];ma[6;v]];
  z
  };
+/ В окне SMA нужны n последовательных позиций. Пробел разрывает окно,
+/ смежные даты исходного ряда могут быть разделены неторговыми днями.
+daySma:{[n;c;ids]
+ out:ma[n;c];
+ ?[(n-1)=ids-(n-1) xprev ids;out;0n]
+ };
 price1d:{[b;info]
  o:b[`o];h:b[`h];l:b[`l];c:b[`c];v:b[`v];a:b[`atr];tr:b[`tr];
  pc:prev c;
@@ -329,16 +335,20 @@ price1d:{[b;info]
  z[`log_return_z_score_1]:zscore lnRatio[c;1 xprev c];
  z[`log_return_z_score_5]:zscore lnRatio[c;5 xprev c];
  z[`log_return_z_score_20]:zscore lnRatio[c;20 xprev c];
- z[`close_distance_from_sma_20_atr]:ratio[c-ma[20;c];a];
- z[`close_distance_from_sma_50_atr]:ratio[c-ma[50;c];a];
- z[`close_distance_from_sma_100_atr]:ratio[c-ma[100;c];a];
- z[`close_distance_from_sma_200_atr]:ratio[c-ma[200;c];a];
+ sma20:daySma[20;c;b[`ix]];
+ sma50:daySma[50;c;b[`ix]];
+ sma100:daySma[100;c;b[`ix]];
+ sma200:daySma[200;c;b[`ix]];
+ z[`close_distance_from_sma_20_atr]:ratio[c-sma20;a];
+ z[`close_distance_from_sma_50_atr]:ratio[c-sma50;a];
+ z[`close_distance_from_sma_100_atr]:ratio[c-sma100;a];
+ z[`close_distance_from_sma_200_atr]:ratio[c-sma200;a];
  z[`close_distance_from_ema_20_atr]:ratio[c-expMean[20;c];a];
  z[`close_distance_from_ema_50_atr]:ratio[c-expMean[50;c];a];
  z[`close_distance_from_ema_200_atr]:ratio[c-expMean[200;c];a];
- z[`sma_50_slope_10_atr]:ratio[(ma[50;c])-10 xprev ma[50;c];10f*a];
- z[`sma_200_slope_20_atr]:ratio[(ma[200;c])-20 xprev ma[200;c];20f*a];
- z[`sma_50_200_spread_atr]:ratio[ma[50;c]-ma[200;c];a];
+ z[`sma_50_slope_10_atr]:ratio[(sma50)-10 xprev sma50;10f*a];
+ z[`sma_200_slope_20_atr]:ratio[(sma200)-20 xprev sma200;20f*a];
+ z[`sma_50_200_spread_atr]:ratio[sma50-sma200;a];
  z[`rsi_14]:strength[14;c];
  z[`ppo_line_12_26]:ppo;
  z[`ppo_signal_12_26_9]:signal;

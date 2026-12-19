@@ -7,8 +7,8 @@ rollbackTemp:{[vol] .Q.dd[.ptdb.stageDir vol;`appendRollbackColumn]};
 commitTemp:{[vol] .Q.dd[.ptdb.stageDir vol;`appendCommit.next]};
 begin:{[part;rows]
  vol:part[`volume];
- .ptwrite.checkIsolated vol;
- .ptdb.must[.ptdb.ready;"KDB-X: database not ready"];
+ .ptdb.requireOpen[];
+ .ptdb.must[vol~.ptdb.activeVolume;"KDB-X: volume changed"];
  .ptdb.checkNoStaging vol;
  .ptwrite.validate[part;rows];
  field:.ptdb.definitions[part[`table]][`eventTimeColumn];
@@ -57,7 +57,6 @@ truncateColumn:{[dir;field;n0;tmp;attrCol;attrKind]
  1b
  };
 recover:{[vol]
- .ptwrite.checkIsolated vol;
  .ptdb.checkVolume vol;
  .ptdb.must[not .ptdb.ready;"KDB-X: recovery requires closed database"];
  .ptdb.must[(`=.ptdb.activeVolume) or vol~.ptdb.activeVolume;"KDB-X: volume changed"];
@@ -105,11 +104,11 @@ recover:{[vol]
  hdel p;
  .ptdb.checkNoStaging vol;
  .ptwrite.cachedPart::();
- .ptdb.openDb[vol;1b];
+ .ptdb.openDb[];
  1b
  };
 / Долговечный допуск конкретной версии M1. Не означает valid всей базы.
-planStamp:{[vol] .Q.dd[.Q.dd[vol;`$"lifecycle$"];`m1Plan]};
+planStamp:{[vol] .Q.dd[.ptdb.lifeDir vol;`m1Plan]};
 emptyMinute:{[vol]
  segs:.ptdb.registeredSegments vol;
  i:0;
@@ -121,8 +120,8 @@ emptyMinute:{[vol]
  1b
  };
 checkPlan:{[vol;digest;cals]
- .ptwrite.checkIsolated vol;
- .ptdb.must[.ptdb.ready;"KDB-X: database not ready"];
+ .ptdb.requireOpen[];
+ .ptdb.must[vol~.ptdb.activeVolume;"KDB-X: volume changed"];
  p:planStamp vol;
  secs:asc key cals;
  hashes:{x[`fingerprint]} each cals secs;
@@ -131,7 +130,7 @@ checkPlan:{[vol;digest;cals]
   .ptdb.must[expected~get p;"KDB-X: M1 plan/calendar changed; explicit rebuild required"];
   :1b];
  .ptdb.must[emptyMinute vol;"KDB-X: existing M1 has no compatible plan stamp"];
- .ptdb.makeDir .Q.dd[vol;`$"lifecycle$"];
+ .ptdb.makeDir .ptdb.lifeDir vol;
  (p,0 0 0i) set expected;
  .ptdb.must[expected~get p;"KDB-X: plan stamp mismatch"];
  1b
@@ -167,8 +166,8 @@ publishState:{[dst;tmp;data]
  };
 beginMutation:{[part;kind;fields;lo;n;newRows]
  vol:part[`volume];
- .ptwrite.checkIsolated vol;
- .ptdb.must[.ptdb.ready;"KDB-X: database not ready"];
+ .ptdb.requireOpen[];
+ .ptdb.must[vol~.ptdb.activeVolume;"KDB-X: volume changed"];
  .ptdb.checkNoStaging vol;
  .ptdb.must[kind in `replace`amend`swap;"KDB-X: unknown physical mutation"];
  .ptdb.must[(count fields)>0;"KDB-X: empty mutation"];
@@ -284,9 +283,8 @@ knownPart:{[vol;part]
   i+:1];
  0b
  };
-/ Восстановление только в новой manual-сессии. Логическая invalid сохраняется.
+/ Восстановление выполняется до открытия рабочей базы. Состояние расчётов сохраняется.
 recoverMutation:{[vol]
- .ptwrite.checkIsolated vol;
  .ptdb.checkVolume vol;
  .ptdb.must[not .ptdb.ready;"KDB-X: recovery requires closed database"];
  .ptdb.must[(`=.ptdb.activeVolume) or vol~.ptdb.activeVolume;"KDB-X: wrong recovery volume"];
@@ -316,31 +314,31 @@ recoverMutation:{[vol]
  hdel p;
  .ptdb.checkNoStaging vol;
  .ptwrite.cachedPart::();
- .ptdb.openDb[vol;1b];
+ .ptdb.openDb[];
  1b
  };
 / Долговечное логическое состояние НЕ равно .ptdb.ready.
 / valid разрешает чтение выходов только при пустом списке dirty.
 emptyChanges:([] secid:`symbol$();source:`symbol$();stamp:`timestamp$());
 / clearing/cleared/rebuilding/deleting — никакой публикации действительных признаков.
-validityFile:{[vol] .Q.dd[.Q.dd[vol;`$"lifecycle$"];`validityM1]};
+validityFile:{[vol] .Q.dd[.ptdb.lifeDir vol;`validityM1]};
 readValidity:{[vol]
  p:validityFile vol;
  if[not .ptdb.pathExists p;
-  .ptdb.must[emptyMinute vol;"KDB-X: existing history without validity record; use new volume"];
+  .ptdb.must[emptyMinute vol;"KDB-X: existing history without validity record; inspect lifecycle state on /data"];
   :`phase`deleteSpec`dirty`changes!(`valid;();`symbol$();emptyChanges)];
  v:get p;
  if[`phase`deleteSpec~key v;v[`dirty]:`symbol$();v[`changes]:emptyChanges];
  .ptdb.must[11h=type v[`dirty];"KDB-X: invalid dirty scope"];
  .ptdb.must[`phase`deleteSpec`dirty`changes~key v;"KDB-X: invalid validity record"];
  .ptdb.must[(0#v[`changes])~emptyChanges;"KDB-X: invalid changed sources"];
- .ptdb.must[v[`phase] in `valid`clearing`cleared`rebuilding`deleting;"KDB-X: unknown validity phase"];
+ .ptdb.must[v[`phase] in `valid`clearing`cleared`rebuilding`deleting`replacing;"KDB-X: unknown validity phase"];
  v
  };
 writeValidity:{[vol;state]
- .ptwrite.checkIsolated vol;
+ .ptdb.checkVolume vol;
  p:validityFile vol;
- tmp:.Q.dd[.Q.dd[vol;`$"lifecycle$"];`validityM1.next];
+ tmp:.Q.dd[.ptdb.lifeDir vol;`validityM1.next];
  publishState[p;tmp;state]
  };
 / Реальные физические части с производными. Инвентарь — только метаданные.
@@ -365,6 +363,7 @@ outputParts:{[vol]
    out,:.ptwrite.partInfo'[names;.Q.dd[dir;] each names];
    j+:1];
   i+:1];
+ if[0=count out;:()];
  out where {x[`rows]>0} each out
  };
 \d .

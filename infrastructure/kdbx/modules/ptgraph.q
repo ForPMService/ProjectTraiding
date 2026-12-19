@@ -54,15 +54,20 @@ dependents:{[plan;profiles;name;secs]
  };
 / Отдельно сопоставляем физическую таблицу, instrument и набор нужных колонок.
 / Общие таблицы читаются только в блоке выбранного инструмента.
-readSource:{[name;sec;fs]
+readFrom:{[name;sec;fs;since]
  t:flip fs#flip .ptinput.templates name;
  if[null sec;:t];
  months:.ptread.partsFor[name;sec];
+ if[(not null since) and name in .ptdb.segmentedTables;
+  months:months where months>=.ptdb.marketMonth since];
  i:0;
  while[i<count months;
   dir:.ptdb.tableDir[.ptdb.activeVolume;name;sec;months i];
   ab:.ptread.span[name;dir;sec];
   lo:ab 0;
+  if[not null since;
+   times:get .Q.dd[dir;.ptdb.definitions[name][`eventTimeColumn]];
+   lo:.ptread.lowerTime[times;ab;since]];
   while[lo<ab 1;
    n:.ptrun.config[`pageRows]&ab[1]-lo;
    .ptrun.checkBudget .ptrun.config[`workReserveBytes];
@@ -71,6 +76,7 @@ readSource:{[name;sec;fs]
   i+:1];
  t
  };
+readSource:{[name;sec;fs] readFrom[name;sec;fs;0Np]};
 / Не переносим несопоставленную запись с предыдущего времени.
 alignSource:{[name;sec;fs;times]
  t:readSource[name;sec;`source_time,fs];
@@ -120,19 +126,57 @@ minuteChunkInput:{[state;rows]
  state[`warm]:wr 2;
  state
  };
-minuteFeatures:{[sec;b]
+/ Снимок перед последней пятиминуткой позволяет дозаполнить её новыми минутами.
+/ Точный Wilder, предыдущая цена и до 20 прошлых RV на сопоставимый слот.
+/ Только память процесса. Утрата контекста приводит к чтению исходного ряда.
+snapshots:(`symbol$())!();
+forgetSnapshot:{[sec]
+ keep:(key snapshots) except enlist sec;
+ .ptgraph.snapshots::keep!snapshots keep;
+ 1b
+ };
+useSnapshot:{[sec;spec]
+ if[not sec in key snapshots;:()];
+ if[0=count spec;:()];
+ cp:snapshots sec;
+ if[spec[`from]<cp[`cursor];:()];
+ cp
+ };
+saveSnapshot:{[sec;cp;grid;ids;values]
+ ix:-1 _ ids;
+ keep:`long$();
+ if[count ix;
+  classes:([] session:grid[`session] ix;slot:grid[`slot] ix;duration:(grid[`end] ix)-grid[`begin] ix);
+  keep:asc raze {neg[20&count x]#x} each value group classes];
+ cp[`ix]:ix keep;
+ cp[`rv]:values keep;
+ if[sec in key snapshots;forgetSnapshot sec];
+ if[(count snapshots)>=.ptrun.config[`maxContexts];forgetSnapshot first key snapshots];
+ .ptgraph.snapshots[sec]:cp;
+ 1b
+ };
+minuteFeatures:{[sec;b;cp]
  sr:.ptread.minuteSeries[sec;.ptrun.config[`pageRows]];
  starts:b[`begin];n:count starts;
+ .ptdb.must[n>0;"KDB-X: empty M5 calculation"];
  fields:`begin`c`v`tr`atr;
  blank:fields!(`timestamp$();`float$();`float$();`float$();`float$());
  state:`tail`lastClose`atr`warm!(blank;0n;0n;`float$());
  cursor:2020.12.31D21:00:00.000000000;
- finish:(last starts)+0D00:05:00.000000000;
+ priorIx:`long$();priorRv:`float$();
+ if[count cp;
+  cursor:cp[`cursor];state:cp[`state];priorIx:cp[`ix];priorRv:cp[`rv]];
+ anchor:last starts;
+ .ptdb.must[cursor<=first starts;"KDB-X: invalid minute checkpoint"];
+ finish:anchor+0D00:05:00.000000000;
  out:(`symbol$())!();
  pos:0j;
+ saved:();
  while[pos<n;
   .ptrun.checkBudget .ptrun.config[`workReserveBytes];
-  req:`columns`from`to!(`begin`high`low`close`volume;cursor;finish);
+  if[cursor=anchor;saved:`cursor`state!(anchor;state)];
+  until:$[cursor<anchor;anchor;finish];
+  req:`columns`from`to!(`begin`high`low`close`volume;cursor;until);
   page:.ptread.readContext[sr;req];
   .ptdb.must[page[`next]>cursor;"KDB-X: stalled M1 graph cursor"];
   cursor:page[`next];
@@ -149,8 +193,28 @@ minuteFeatures:{[sec;b]
    while[j<count names;f:names j;out[f;ix]:add f;j+:1];
    pos:upto];
   state[`tail]:fields!{neg[4&count x]#x} each state[`tail] fields];
- out[`relative_realized_variance_at_time_1m_20d]:.ptmath.relative[b;out[`rv]];
+ ids:priorIx,b[`ix];
+ vals:priorRv,out[`rv];
+ grid:b[`grid];
+ rv:.ptmath.relative[`grid`ix!(grid;ids);vals];
+ out[`relative_realized_variance_at_time_1m_20d]:(count priorIx) _ rv;
+ .ptdb.must[0<count saved;"KDB-X: missing minute checkpoint"];
+ saveSnapshot[sec;saved;grid;ids;vals];
  ((key out) except enlist `rv)#out
+ };
+/ При совместном изменении M1 и M5 полный блок b нужен для рекурсивных формул M5.
+/ Для минутной ветви используем только суффикс. Префикс никогда не публикуется.
+minuteSlice:{[sec;b;spec]
+ cp:useSnapshot[sec;spec];
+ if[0=count cp;:minuteFeatures[sec;b;()]];
+ if[not all spec[`table] in `moex_candles_1m`moex_candles_5m;:minuteFeatures[sec;b;()]];
+ lo:b[`begin] binr cp[`cursor];
+ if[lo>=count b[`begin];:minuteFeatures[sec;b;()]];
+ cols0:`begin`o`h`l`ix;
+ sub:cols0!{x _ y}[lo;] each b cols0;
+ sub[`grid]:b[`grid];
+ vals:minuteFeatures[sec;sub;cp];
+ (key vals)!{(x#first 0#y),y}[lo;] each value vals
  };
 makeBars:{[sec;info;name;which]
  t:readSource[name;sec;`begin`open`high`low`close`volume`value];
@@ -186,16 +250,21 @@ checkOutput:{[name;b;spec]
  };
 / Обновление M1 касается двенадцати полей M5. Отдельная ветвь
 / исключает построение других масштабов и распознавание фигур.
-minuteUpdate:{[info;sec]
+minuteUpdate:{[info;sec;spec]
  name:`moex_candles_5m;
- t:readSource[name;sec;`begin`open`high`low`close`volume`value];
- b:.ptmath.baseSeries[t;info[`five]];
- out:minuteFeatures[sec;b];
+ cp:useSnapshot[sec;spec];
+ since:$[count cp;cp[`cursor];0Np];
+ t:readFrom[name;sec;`begin`open`high`low;since];
+ grid:info[`five];
+ ids:grid[`begin]?t[`begin];
+ .ptdb.must[all ids<count grid;"KDB-X: M5 position not found"];
+ b:`begin`o`h`l`grid`ix!(t[`begin];"f"$t[`open];"f"$t[`high];"f"$t[`low];grid;ids);
+ out:minuteFeatures[sec;b;cp];
  (enlist name)!enlist `begin`out!(b[`begin];out)
  };
 compute:{[plan;info;sec;spec]
  if[count spec;
-  if[spec[`table]~enlist `moex_candles_1m;:minuteUpdate[info;sec]]];
+  if[spec[`table]~enlist `moex_candles_1m;:minuteUpdate[info;sec;spec]]];
  names:plan[`batch][`targets];
  needShapes:1b;
  needMinutes:1b;
@@ -213,7 +282,7 @@ compute:{[plan;info;sec;spec]
   four[`out]:four[`out],.ptmath.fourLinks[four;day;fs]];
  if[count hour[`c];hour[`out]:hour[`out],.ptmath.hourLinks[hour;four;day]];
  if[count five[`c];
-  if[needMinutes;five[`out]:five[`out],minuteFeatures[sec;five]];
+  if[needMinutes;five[`out]:five[`out],minuteSlice[sec;five;spec]];
   five[`out]:five[`out],.ptmath.fiveLinks[five;hour;four;day;feed]];
  bars:(five;hour;four;day);
  checkOutput[;;spec]'[names;bars];
