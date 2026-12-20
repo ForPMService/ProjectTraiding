@@ -86,7 +86,7 @@ partInfo:{[name;dir]
  d:.ptdb.definitions name;
  n:count get .Q.dd[dir;d[`eventTimeColumn]];
  sec:`;
- if[(name in .ptdb.segmentedTables) and n>0;sec:`symbol$first get .Q.dd[dir;`secid]];
+ if[(name in .ptdb.segmentedTables) and n>0;ids:1#get .Q.dd[dir;`secid];.ptdb.must[20h=type ids;"KDB-X: expected secid enum"];sec:first value ids];
  `name`table`dir`rows`secid`volume!(name;name;dir;n;sec;.ptdb.activeVolume)
  };
 / Проверяем разрешение текущей физической операции. Маркер публикует lifecycle.
@@ -119,10 +119,11 @@ writeSlice:{[part;field;lo;vals]
  .ptdb.must[(type vals)=type old;"KDB-X: amend type mismatch"];
  .ptdb.must[(type old) in 5 6 8h;"KDB-X: unverified amend type"];
  .ptdb.must[(lo>=0) and (lo+n)<=count old;"KDB-X: invalid slice"];
- .ptdb.must[(lo+n)<=2147483647j;"KDB-X: int32 amend limit"];
  .ptdb.must[`=attr old;"KDB-X: attributed output amend forbidden"];
  old:();
- idx:"i"$lo+til n;
+ / Для дисковой записи оставляем вектор индексов long. Значения сохраняют тип столбца.
+ idx:lo+til n;
+ .ptdb.must[(7h=type idx) and n=count idx;"KDB-X: expected long positions"];
  @[p;idx;:;vals];
  .ptdb.must[(-8!vals)~(-8!(lo;n) sublist get p);"KDB-X: amend verification failed"];
  n

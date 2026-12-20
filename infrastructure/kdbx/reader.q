@@ -86,7 +86,8 @@ positions:{[dir;spec]
 readColumn:{[dir;field;lo;n]
  v:get .Q.dd[dir;field];
  r:(lo;n) sublist v;
- if[20h=type r;r:`symbol$r];
+ / Снимаем перечисление только с уже выбранного среза secid.
+ if[20h=type r;r:value r];
  r
  };
 / Один ограниченный срез, не вся история. Следующая точка — last begin + 1 ns.
@@ -115,7 +116,8 @@ readRange:{[series;columns;fromTs;toTs]
 readIndices:{[dir;field;idx]
  v:get .Q.dd[dir;field];
  r:$[(count idx)=1+(last idx)-first idx;((first idx);count idx) sublist v;v idx];
- if[20h=type r;r:`symbol$r];
+ / Снимаем перечисление только с уже выбранного среза secid.
+ if[20h=type r;r:value r];
  r
  };
 / Читаем только ключи перекрытия. Для ключа из двух полей хватает binr.

@@ -25,6 +25,7 @@ historyChanged:0b;
 finishing:0b;
 active:0b;
 lastError:"";
+lastTrace:"";
 committed:0j;
 noops:0j;
 calcCalls:0j;
@@ -45,7 +46,7 @@ setBuffer:{[kind;b] $[kind=`history;.ptrun.hBuffer::b;.ptrun.rBuffer::b];1b};
 pendingSecs:{[kind] distinct raze {x[`secid]} each value buffer kind};
 checkActive:{[]
  .ptdb.must[active;"KDB-X: runtime not started"];
- .ptdb.must[0=count lastError;"KDB-X: runtime fault"];
+ if[count lastError;'lastError];
  .ptdb.requireOpen[]
  };
 period:{[kind] "n"$1000000j*config[$[kind=`history;`historyPeriodMs;`realtimePeriodMs]]};
@@ -151,6 +152,7 @@ start:{[overrides;calendarBySec]
  .ptrun.finishing::0b;
  .ptrun.job::();
  .ptrun.lastError::"";
+ .ptrun.lastTrace::"";
  .ptrun.committed::0j;
  .ptrun.noops::0j;
  .ptrun.calcCalls::0j;
@@ -502,11 +504,18 @@ step:{[]
  `idle
  };
 / Ошибка таймера не маскирует незавершённую запись. Остановить новые команды.
-timerError:{[err] .ptrun.lastError::err;system "t 0";`fault};
+timerError:{[err;bt]
+ .ptrun.lastError::err;
+ system "t 0";
+ / Сохраняем место исключения, пока стек доступен, без копии таблиц.
+ txt:.Q.sbt bt;
+ .ptrun.lastTrace::(2048&count txt)#txt;
+ `fault
+ };
 onTimer:{[]
  if[(not active) or 0<count lastError;:`idle];
  if[not .ptdb.ready;system "t 0";:`fault];
- @[step;(::);timerError]
+ .Q.trp[step;(::);timerError]
  };
 stop:{[]
  assertIdle[];
@@ -517,6 +526,6 @@ stop:{[]
  };
 status:{[]
  canOffer:$[active;historyOpen and (not finishing) and (0=count job) and (not prepared `history) and .ptdb.ready and 0=count lastError;0b];
- `active`databaseReady`outputsReady`validity`historyOpen`finishing`pending`bufferRows`deadlines`committed`noops`calcCalls`restoreCalls`maintenance`timingsNs`memory`lastError`acceptingHistory!(active;.ptdb.ready;$[active;.ptdb.ready and (not historyOpen) and (0=count job) and (0=count lastError) and (validity[`phase]=`valid) and 0=count validity[`dirty];0b];validity;historyOpen;finishing;$[active;rowCounts-bufferOffsets;()];$[active;rowCounts;()];deadlines;committed;noops;calcCalls;restoreCalls;$[0<count job;`kind`partIndex#job;()];timings;.Q.w[];lastError;canOffer)
+ `active`databaseReady`outputsReady`validity`historyOpen`finishing`pending`bufferRows`deadlines`committed`noops`calcCalls`restoreCalls`maintenance`timingsNs`memory`lastError`acceptingHistory`errorTrace!(active;.ptdb.ready;$[active;.ptdb.ready and (not historyOpen) and (0=count job) and (0=count lastError) and (validity[`phase]=`valid) and 0=count validity[`dirty];0b];validity;historyOpen;finishing;$[active;rowCounts-bufferOffsets;()];$[active;rowCounts;()];deadlines;committed;noops;calcCalls;restoreCalls;$[0<count job;`kind`partIndex#job;()];timings;.Q.w[];lastError;canOffer;lastTrace)
  };
 \d .
