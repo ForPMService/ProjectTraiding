@@ -1,0 +1,43 @@
+/ Клиент работает только с проверочным сервером внутри временного контейнера.
+.tcp.must:{[ok;msg] if[not ok;'msg];1b};
+.tcp.must[(enlist "1")~getenv `KDBX_VERIFY;"check profile required"];
+.tcp.h:hopen `:127.0.0.1:25791;
+.tcp.request:{[msg] .tcp.h msg};
+.tcp.state:.tcp.request `status;
+.tcp.must[.tcp.state`opened;"database not open"];
+.tcp.must[963=count .tcp.request `schema;"schema over IPC"];
+.tcp.nm:`moex_candles_1m;
+.tcp.blank:.tcp.request[(`input;.tcp.nm)];
+.tcp.ts:2026.01.01D00:00:00.000000000+60000000000*til 31;
+.tcp.pr:"e"$200+til 31;
+.tcp.data:flip (cols .tcp.blank)!(31#`CHECK;.tcp.pr;.tcp.pr;.tcp.pr+1e;.tcp.pr-1e;31#100f;31#10f;.tcp.ts;.tcp.ts+59999999999;31#0x01);
+.tcp.write:{[]
+  t:.tcp.data;
+  nm:.tcp.nm;
+  s:`CHECK;
+  cal:([]begin:.tcp.ts;stop:.tcp.ts+60000000000;day:31#2026.01.01;session:31#`day;slot:til 31);
+  .tcp.request[(`profile;s;`stock;1b;`)];
+  .tcp.request[(`stamp;`begin)];
+  .tcp.request[(`calendar;s;`m1;cal)];
+  .tcp.request `begin;
+  .tcp.request[(`page;nm;s;t 15+til 15)];
+  .tcp.request[(`page;nm;s;15#t)];
+  .tcp.must[`head=(.tcp.request `finish)`mode;"history"];
+  .tcp.must[`head=(.tcp.request (`put;nm;s;-1#t))`mode;"append"];
+  .tcp.must[`full=(.tcp.request (`erase;nm;s;.tcp.ts 5;.tcp.ts 8))`mode;"erase"];
+  .tcp.must[`full=(.tcp.request (`put;nm;s;t 5 6 7))`mode;"restore"];
+  .tcp.request[(`graphs;`base`mtf`geometry`patterns)];
+  .tcp.request[(`recalculate;`base)];
+  .tcp.must[`full=(.tcp.request `rebuild)`mode;"rebuild"];
+  1b
+  };
+if["write"~getenv `KDBX_PHASE;.tcp.write[]];
+.tcp.raw:.tcp.request[(`read;.tcp.nm;`CHECK;cols .tcp.blank;0Np;0Np)];
+.tcp.must[.tcp.data~.tcp.raw;"raw rows over IPC"];
+.tcp.calced:.tcp.request[(`read;.tcp.nm;`CHECK;enlist `kaufman_efficiency_ratio_20;0Np;0Np)];
+.tcp.must[1e=last .tcp.calced`kaufman_efficiency_ratio_20;"base feature over IPC"];
+.tcp.must[`unchanged=(.tcp.request (`put;.tcp.nm;`CHECK;.tcp.data))`mode;"identical repeat"];
+.tcp.must[not (.tcp.request `status)`unfinished;"unfinished operation"];
+hclose .tcp.h;
+-1 "KDBX_IPC_OK";
+exit 0;

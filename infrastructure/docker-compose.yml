@@ -143,33 +143,54 @@ services:
       retries: 10
 
   kdbx:
-    image: portal.dl.kx.com/kdbx-q:5.0.20261023-rocky9-r1
+    image: &kdbx-image portal.dl.kx.com/kdbx-q:5.0.20261023-rocky9-r1
     logging: *default-logging
     container_name: projecttraiding-kdbx
     restart: unless-stopped
     profiles: [kdbx]
-    command: ["q", "/opt/projecttraiding/kdbx/start-data.q", "-p", "5010", "-q"]
+    working_dir: /opt/projecttraiding/kdbx
+    command: ["q", "start.q", "-p", "5010", "-q"]
     environment:
-      PTDB_MODE: "manual"
-      PTDB_SCRIPT_ROOT: /opt/projecttraiding/kdbx
-      PTDB_VOLUME_ROOT: /data
+      QLIC: /run/secrets/kx
+      KX_LINE: "0"
+      KDBX_DATA: /data
     ports:
       - "127.0.0.1:5010:5010"
     volumes:
-      - type: bind
+      - &kdbx-license
+        type: bind
         source: ${KDBX_LICENSE_PATH:-./secrets/kc.lic}
         target: /run/secrets/kx/kc.lic
         read_only: true
         bind:
           create_host_path: false
-      - type: bind
+      - &kdbx-code
+        type: bind
         source: ./kdbx
         target: /opt/projecttraiding/kdbx
         read_only: true
         bind:
           create_host_path: false
-      - kdbxdata:/data
-  
+      - kdbxdata_v2:/data
+
+  # Только для явного запуска проверки. Постоянный том к ней не подключается.
+  kdbx-check:
+    image: *kdbx-image
+    profiles: [check]
+    working_dir: /opt/projecttraiding/kdbx
+    command: ["/bin/sh", "tools/check.sh"]
+    network_mode: "none"
+    environment:
+      QLIC: /run/secrets/kx
+      KX_LINE: "0"
+      KDBX_DATA: /verify
+      KDBX_VERIFY: "1"
+    volumes:
+      - *kdbx-code
+      - *kdbx-license
+    tmpfs:
+      - /verify:mode=1777
+
   kdbx-dashboards:
     image: portal.dl.kx.com/kdbx-q-dashboards:5.0.20261023-dash2.26.0-rocky9-r1
     container_name: projecttraiding-kdbx-dashboards
@@ -196,5 +217,5 @@ volumes:
   tempodata:
   grafanadata:
   clickhousedata:
-  kdbxdata:
+  kdbxdata_v2:
   kdbxdashboardsdata:
