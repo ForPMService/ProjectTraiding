@@ -16,9 +16,15 @@ if[(enlist "1")~getenv `KDBX_VERIFY;-1 "KDBX_LOAD graphs/geometry/geometry.q"];
 \l graphs/geometry/geometry.q
 if[(enlist "1")~getenv `KDBX_VERIFY;-1 "KDBX_LOAD graphs/patterns/patterns.q"];
 \l graphs/patterns/patterns.q
+\l graphs/mtf/head.q
+\l plan/base.q
+\l plan/shapes.q
+\l control/meters.q
 if[(enlist "1")~getenv `KDBX_VERIFY;-1 "KDBX_LOAD plan/execute.q"];
 \l plan/execute.q
 if[(enlist "1")~getenv `KDBX_VERIFY;-1 "KDBX_LOAD control/events.q"];
 \l control/events.q
+\l control/history.q
+\l control/diagnostics.q
 if[(enlist "1")~getenv `KDBX_VERIFY;-1 "KDBX_LOAD api.q"];
 \l api.q

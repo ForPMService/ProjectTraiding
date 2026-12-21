@@ -90,23 +90,6 @@
   downv:.base.wild[n;.base.mask[not null dx;0f|neg dx]];
   .base.ratio[100f*pos;pos+downv]
   }
-.base.dm:{[h;l;atrv;p]
-  a:h-prev h;
-  b:(prev l)-l;
-  ok:(.base.span[2;p])&(not null a)&not null b;
-  plus:.base.wild[14;.base.mask[ok;?[(a>b)&(a>0f);a;0f]]];
-  minus:.base.wild[14;.base.mask[ok;?[(b>a)&(b>0f);b;0f]]];
-  up:.base.ratio[100f*plus;atrv];
-  dn:.base.ratio[100f*minus;atrv];
-  dx:.base.ratio[100f*abs up-dn;up+dn];
-  (up;dn;.base.wild[14;dx])
-  }
-.base.ppo:{[c;useAbs;p]
-  slow:.base.expavg[26;c;p];
-  line:.base.ratio[100f*((.base.expavg[12;c;p])-slow);$[useAbs;abs slow;slow]];
-  sig:.base.expavg[9;line;p];
-  (line;sig;line-sig)
-  }
 .base.stoch:{[h;l;c;p]
   a:.base.lo[14;l;p];
   b:.base.hi[14;h;p];
@@ -234,9 +217,7 @@
   width:1+at-13 xprev at;
   .base.mask[(width>=14)&.base.full[14;at];.base.ratio[width-14;width]]
   }
-.base.daygap:{[o;c;at;cal;a]
-  if[0=count cal;:(count c)#0n];
-  d:(cal`day)at;
+.base.daygap:{[o;c;at;d;a]
   ok:(1=at-prev at)&(d<>prev d);
   .base.mask[ok;.base.ratio[o-prev c;a]]
   }
@@ -286,7 +267,7 @@
 .base.activityM1:{[z]
   res:(`symbol$())!();
   at:z`at;cal:z`cal;t:z`t;
-  rv:.base.volumes[`m1;t;cal;at];
+  rv:z`rv;
   res[`relative_volume_at_time_20d]:rv 0;
   res[`missing_minute_share_14]:.base.miss[at];
   res
@@ -321,29 +302,29 @@
 .base.trendM5:{[z]
   res:(`symbol$())!();
   c:z`c;a:z`a;p:z`p;
-  e20:.base.expavg[20;c;p];
+  e20:z[`sm;`e20];
   res[`close_distance_from_ema_20_atr]:.base.ratio[c-e20;a];
-  e50:.base.expavg[50;c;p];
+  e50:z[`sm;`e50];
   res[`close_distance_from_ema_50_atr]:.base.ratio[c-e50;a];
   res[`ema_50_change_over_5_atr]:.base.ratio[e50-5 xprev e50;a];
-  e100:.base.expavg[100;c;p];
+  e100:z[`sm;`e100];
   res[`close_distance_from_ema_100_atr]:.base.ratio[c-e100;a];
   res
   }
 .base.momentumM5:{[z]
   res:(`symbol$())!();
   h:z`h;l:z`l;c:z`c;a:z`a;p:z`p;
-  res[`rsi_7]:.base.rsi[7;c;p];
-  res[`rsi_14]:.base.rsi[14;c;p];
-  res[`rsi_21]:.base.rsi[21;c;p];
-  ppoVals:.base.ppo[c;1b;p];
+  res[`rsi_7]:.base.strength[z[`sm;`up7];z[`sm;`dn7]];
+  res[`rsi_14]:.base.strength[z[`sm;`up14];z[`sm;`dn14]];
+  res[`rsi_21]:.base.strength[z[`sm;`up21];z[`sm;`dn21]];
+  ppoVals:.base.osc[z`sm];
   res[`ppo_line_12_26]:ppoVals 0;
   res[`ppo_signal_12_26_9]:ppoVals 1;
   res[`ppo_histogram_12_26_9]:ppoVals 2;
   st:.base.stoch[h;l;c;p];
   res[`stochastic_fast_k_14]:st 0;
   res[`stochastic_fast_d_14_3]:st 1;
-  di:.base.dm[h;l;a;p];
+  di:.base.directional[z`sm;a];
   res[`positive_directional_indicator_14]:di 0;
   res[`negative_directional_indicator_14]:di 1;
   res[`adx_14]:di 2;
@@ -356,7 +337,7 @@
   fit20:.base.reg[20;c;p];
   res[`linear_regression_slope_20_atr]:.base.ratio[fit20 0;a];
   res[`linear_regression_r_squared_20]:fit20 1;
-  res[`signed_close_run_length]:.base.runlen[c;p];
+  res[`signed_close_run_length]:z[`sm;`run];
   res[`rising_close_share_20]:.base.upshare[20;c;p];
   res
   }
@@ -364,7 +345,7 @@
   res:(`symbol$())!();
   h:z`h;l:z`l;c:z`c;a:z`a;trv:z`trv;p:z`p;
   res[`true_range_to_atr_14]:.base.ratio[trv;a];
-  longAtr:.base.wild[100;trv];
+  longAtr:z[`sm;`a100];
   res[`relative_atr_100]:.base.ratio[longAtr;abs c];
   res[`atr_ratio_14_100]:.base.ratio[a;longAtr];
   res[`relative_true_range]:.base.ratio[trv;abs c];
@@ -379,7 +360,7 @@
   res[`upper_wick_share]:.base.mask[(not null o)&not null c;.base.ratio[h-(o|c);spanHL]];
   res[`lower_wick_share]:.base.mask[(not null o)&not null c;.base.ratio[(o&c)-l;spanHL]];
   res[`close_position_in_range]:.base.ratio[c-l;spanHL];
-  res[`opening_gap_atr_14]:.base.daygap[o;c;at;cal;a];
+  res[`opening_gap_atr_14]:.base.daygap[o;c;at;z`days;a];
   res
   }
 .base.levelsM5:{[z]
@@ -400,7 +381,7 @@
 .base.activityM5:{[z]
   res:(`symbol$())!();
   at:z`at;cal:z`cal;t:z`t;
-  rv:.base.volumes[`m5;t;cal;at];
+  rv:z`rv;
   res[`relative_volume_at_time_20d]:rv 0;
   res[`relative_turnover_at_time_20d]:rv 1;
   res[`relative_cumulative_volume_20d]:rv 2;
@@ -433,15 +414,15 @@
 .base.trendH1:{[z]
   res:(`symbol$())!();
   c:z`c;a:z`a;p:z`p;
-  e20:.base.expavg[20;c;p];
+  e20:z[`sm;`e20];
   res[`close_distance_from_ema_20_atr]:.base.ratio[c-e20;a];
   res
   }
 .base.momentumH1:{[z]
   res:(`symbol$())!();
   h:z`h;l:z`l;c:z`c;a:z`a;p:z`p;
-  res[`rsi_14]:.base.rsi[14;c;p];
-  di:.base.dm[h;l;a;p];
+  res[`rsi_14]:.base.strength[z[`sm;`up14];z[`sm;`dn14]];
+  di:.base.directional[z`sm;a];
   res[`adx_14]:di 2;
   res
   }
@@ -454,13 +435,13 @@
 .base.volatilityH1:{[z]
   res:(`symbol$())!();
   trv:z`trv;
-  res[`atr_ratio_6_24]:.base.ratio[.base.wild[6;trv];.base.wild[24;trv]];
+  res[`atr_ratio_6_24]:.base.ratio[z[`sm;`a6];z[`sm;`a24]];
   res
   }
 .base.activityH1:{[z]
   res:(`symbol$())!();
   at:z`at;cal:z`cal;t:z`t;
-  rv:.base.volumes[`h1;t;cal;at];
+  rv:z`rv;
   res[`relative_volume_at_time_20d]:rv 0;
   res
   }
@@ -495,30 +476,30 @@
 .base.trendH4:{[z]
   res:(`symbol$())!();
   c:z`c;a:z`a;p:z`p;
-  e20:.base.expavg[20;c;p];
+  e20:z[`sm;`e20];
   res[`close_distance_from_ema_20_atr]:.base.ratio[c-e20;a];
   res[`ema_20_change_over_5_atr]:.base.ratio[e20-5 xprev e20;a];
-  e50:.base.expavg[50;c;p];
+  e50:z[`sm;`e50];
   res[`close_distance_from_ema_50_atr]:.base.ratio[c-e50;a];
   res[`ema_50_change_over_5_atr]:.base.ratio[e50-5 xprev e50;a];
-  e100:.base.expavg[100;c;p];
+  e100:z[`sm;`e100];
   res[`close_distance_from_ema_100_atr]:.base.ratio[c-e100;a];
   res
   }
 .base.momentumH4:{[z]
   res:(`symbol$())!();
   h:z`h;l:z`l;c:z`c;a:z`a;p:z`p;
-  res[`rsi_7]:.base.rsi[7;c;p];
-  res[`rsi_14]:.base.rsi[14;c;p];
-  res[`rsi_21]:.base.rsi[21;c;p];
-  ppoVals:.base.ppo[c;0b;p];
+  res[`rsi_7]:.base.strength[z[`sm;`up7];z[`sm;`dn7]];
+  res[`rsi_14]:.base.strength[z[`sm;`up14];z[`sm;`dn14]];
+  res[`rsi_21]:.base.strength[z[`sm;`up21];z[`sm;`dn21]];
+  ppoVals:.base.osc[z`sm];
   res[`ppo_line_12_26]:ppoVals 0;
   res[`ppo_signal_12_26_9]:ppoVals 1;
   res[`ppo_histogram_12_26_9]:ppoVals 2;
   st:.base.stoch[h;l;c;p];
   res[`stochastic_fast_k_14]:st 0;
   res[`stochastic_fast_d_14_3]:st 1;
-  di:.base.dm[h;l;a;p];
+  di:.base.directional[z`sm;a];
   res[`positive_directional_indicator_14]:di 0;
   res[`negative_directional_indicator_14]:di 1;
   res[`adx_14]:di 2;
@@ -538,7 +519,7 @@
   res:(`symbol$())!();
   h:z`h;l:z`l;c:z`c;a:z`a;trv:z`trv;p:z`p;
   res[`true_range_to_atr_14]:.base.ratio[trv;a];
-  longAtr:.base.wild[50;trv];
+  longAtr:z[`sm;`a50];
   res[`relative_atr_50]:.base.ratio[longAtr;abs c];
   res[`atr_ratio_14_50]:.base.ratio[a;longAtr];
   res[`relative_true_range]:.base.ratio[trv;abs c];
@@ -583,7 +564,7 @@
 .base.activityH4:{[z]
   res:(`symbol$())!();
   c:z`c;v:z`v;p:z`p;at:z`at;cal:z`cal;t:z`t;
-  rv:.base.volumes[`h4;t;cal;at];
+  rv:z`rv;
   res[`relative_volume_at_time_20d]:rv 0;
   res[`relative_turnover_at_time_20d]:rv 1;
   res[`relative_volume_trend_6]:first .base.reg[6;rv 0;p];
@@ -631,11 +612,11 @@
 .base.trendD1:{[z]
   res:(`symbol$())!();
   c:z`c;a:z`a;p:z`p;
-  e20:.base.expavg[20;c;p];
+  e20:z[`sm;`e20];
   res[`close_distance_from_ema_20_atr]:.base.ratio[c-e20;a];
-  e50:.base.expavg[50;c;p];
+  e50:z[`sm;`e50];
   res[`close_distance_from_ema_50_atr]:.base.ratio[c-e50;a];
-  e200:.base.expavg[200;c;p];
+  e200:z[`sm;`e200];
   res[`close_distance_from_ema_200_atr]:.base.ratio[c-e200;a];
   s20:.base.ma[20;c;p];
   res[`close_distance_from_sma_20_atr]:.base.ratio[c-s20;a];
@@ -653,12 +634,12 @@
 .base.momentumD1:{[z]
   res:(`symbol$())!();
   h:z`h;l:z`l;c:z`c;a:z`a;p:z`p;
-  res[`rsi_14]:.base.rsi[14;c;p];
-  ppoVals:.base.ppo[c;0b;p];
+  res[`rsi_14]:.base.strength[z[`sm;`up14];z[`sm;`dn14]];
+  ppoVals:.base.osc[z`sm];
   res[`ppo_line_12_26]:ppoVals 0;
   res[`ppo_signal_12_26_9]:ppoVals 1;
   res[`ppo_histogram_12_26_9]:ppoVals 2;
-  di:.base.dm[h;l;a;p];
+  di:.base.directional[z`sm;a];
   res[`positive_directional_indicator_14]:di 0;
   res[`negative_directional_indicator_14]:di 1;
   res[`adx_14]:di 2;
@@ -675,7 +656,7 @@
   fit60:.base.reg[60;c;p];
   res[`linear_regression_slope_60_atr]:.base.ratio[fit60 0;a];
   res[`linear_regression_r_squared_60]:fit60 1;
-  res[`signed_close_run_length]:.base.runlen[c;p];
+  res[`signed_close_run_length]:z[`sm;`run];
   res[`rising_close_share_20]:.base.upshare[20;c;p];
   res
   }
@@ -683,7 +664,7 @@
   res:(`symbol$())!();
   o:z`o;h:z`h;l:z`l;c:z`c;a:z`a;trv:z`trv;p:z`p;
   res[`true_range_to_atr_14]:.base.ratio[trv;a];
-  longAtr:.base.wild[50;trv];
+  longAtr:z[`sm;`a50];
   res[`relative_atr_50]:.base.ratio[longAtr;abs c];
   res[`atr_ratio_14_50]:.base.ratio[a;longAtr];
   res[`relative_true_range]:.base.ratio[trv;abs c];
@@ -739,7 +720,7 @@
 .base.activityD1:{[z]
   res:(`symbol$())!();
   c:z`c;v:z`v;cash:z`cash;p:z`p;at:z`at;cal:z`cal;t:z`t;asset:z`asset;
-  rv:.base.volumes[`d1;t;cal;at];
+  rv:z`rv;
   res[`relative_daily_volume_20d]:rv 0;
   res[`relative_daily_turnover_20d]:rv 1;
   res[`relative_volume_trend_20]:first .base.reg[20;rv 0;p];
@@ -777,70 +758,119 @@
   p:.base.grid[sc;.base.position[t;cal]];
   .base.wild[n;.base.validRange[p;t]]
   }
-.base.firstMinute:{[t;cal]
-  trv:.base.range t;
-  a:.base.wild[14;trv];
-  z:`t`cal`p`at`trv`a`c!(t;cal;til count t;.base.position[t;cal];trv;a;"f"$t`close);
-  (.base.m1[z];last a)
+/ Состояние ограничено последними наблюдениями. В него попадают значения
+/ float до округления, включая наблюдение непосредственно перед головой.
+/ При повторной правке в old передаётся только неизменившийся префикс.
+.base.prior:{[old;k] $[k in key old;old k;0#0n]}
+.base.cont:{[v;n;alpha;x;resetAt]
+  k:count v;
+  if[0=k;:.base.smooth[n;alpha;x;resetAt]];
+  / Незаконченный прогрев целиком помещается в хранимое окно.
+  if[null last v;:v,k _ .base.smooth[n;alpha;x;resetAt]];
+  u:k _ x;
+  resetAt:k _ resetAt;
+  stop:((null u)|resetAt)?1b;
+  y:1 _ alpha ema (last v),stop#u;
+  if[stop=count u;:v,y];
+  v,y,.base.smooth[n;alpha;stop _ u;stop _ resetAt]
   }
-/ Последние npre наблюдений входят в t перед новым хвостом. Коэффициент
-/ сглаживания и порядок вычисления те же, что в первом проходе.
-/ hist содержит begin и volume предыдущих 20 торговых дней и новых строк.
-.base.nextMinute:{[t;cal;seed;npre;hist]
-  if[(npre<20)|(npre>=count t)|null seed;'"base.minute.seed"];
-  trv:npre _ .base.range t;
-  if[any null trv;'"base.minute.input"];
-  a:1 _ (1f%14) ema (seed,trv);
-  c:"f"$t`close;
-  p:til count t;
-  at:.base.position[t;cal];
-  res:(`symbol$())!();
-  res[`atr_normalized_log_return_1]:.base.ratio[npre _ .base.lret[1;c;p];.base.ratio[a;abs npre _ c]];
-  res[`kaufman_efficiency_ratio_20]:npre _ .base.er[20;c;p];
-  res[`true_range_to_atr_14]:.base.ratio[trv;a];
-  res[`relative_volume_at_time_20d]:.base.recentVolume[hist;cal;npre _ at];
-  res[`missing_minute_share_14]:npre _ .base.miss at;
-  (res;last a)
+.base.wilder:{[old;k;n;x]
+  .base.cont[.base.prior[old;k];n;1f%n;x;(count x)#0b]
   }
-/ Применяется только для новых строк. Сессии и интервалы без новых баров
-/ не требуют расчёта нормы. Пропущенная ожидаемая позиция остаётся NULL.
-.base.recentVolume:{[hist;cal;at]
-  out:(count at)#0n;
-  if[0=count cal;:out];
-  mask:where not null at;
-  if[0=count mask;:out];
-  idx:at mask;
-  dayNo:(distinct cal`day)?cal`day;
-  slots:.base.classes cal;
-  i:where slots in distinct slots idx;
-  subkeys:slots i;
-  g:value group subkeys;
-  vols:(hist`volume)((hist`begin)?(cal`begin)i);
-  rv:.base.slotRatio[vols;dayNo i;g;1b];
-  out[mask]:rv[i?idx];
-  out
+.base.expo:{[old;k;n;x;p]
+  .base.cont[.base.prior[old;k];n;2f%(n+1);.base.mask[not null p;x];not .base.span[2;p]]
   }
-/ Расчёт одного ряда. Переход через недопустимый разрыв прерывает
-/ рекурсивное сглаживание. Цены храним в float до финального преобразования.
-.base.run:{[scale;t;cal;asset]
-  if[scale=`m1;:first .base.firstMinute[t;cal]];
-  at:.base.position[t;cal];
-  p:.base.grid[scale;at];
-  trv:.base.validRange[p;t];
-  a:.base.wild[14;trv];
-  z:`t`cal`asset`p`at`trv`a!(t;cal;asset;p;at;trv;a);
-  z[`o]:"f"$t`open;
+.base.runs:{[old;c;p]
+  v:.base.prior[old;`run];
+  k:count v;
+  if[0=k;:.base.runlen[c;p]];
+  r:1 _ .base.runlen[(k-1) _ c;(k-1) _ p];
+  if[(not null last v)&0<>last v;
+    hit:(signum last v)=signum r;
+    i:til hit?0b;
+    r[i]+:last v];
+  v,r
+  }
+.base.strength:{[a;b] .base.ratio[100f*a;a+b]}
+.base.osc:{[d] (d`line;d`signal;(d`line)-d`signal)}
+.base.directional:{[d;a]
+  (.base.ratio[100f*d`pos;a];.base.ratio[100f*d`negDm;a];d`adx)
+  }
+.base.dmState:{[old;h;l;atrv;p]
+  a:h-prev h;
+  b:(prev l)-l;
+  ok:(.base.span[2;p])&(not null a)&not null b;
+  plus:.base.wilder[old;`pos;14;.base.mask[ok;?[(a>b)&(a>0f);a;0f]]];
+  minus:.base.wilder[old;`negDm;14;.base.mask[ok;?[(b>a)&(b>0f);b;0f]]];
+  up:.base.ratio[100f*plus;atrv];
+  dn:.base.ratio[100f*minus;atrv];
+  dx:.base.ratio[100f*abs up-dn;up+dn];
+  `pos`negDm`adx!(plus;minus;.base.wilder[old;`adx;14;dx])
+  }
+.base.recur:{[sc;z;old]
+  c:z`c;p:z`p;trv:z`trv;
+  d:(enlist `atr)!enlist .base.wilder[old;`atr;14;trv];
+  if[sc=`m1;:d];
+  d[`e20]:.base.expo[old;`e20;20;c;p];
+  dx:.base.mask[.base.span[2;p];c-prev c];
+  up:.base.mask[not null dx;0f|dx];
+  dn:.base.mask[not null dx;0f|neg dx];
+  d[`up14]:.base.wilder[old;`up14;14;up];
+  d[`dn14]:.base.wilder[old;`dn14;14;dn];
+  d,:.base.dmState[old;z`h;z`l;d`atr;p];
+  if[sc=`h1;
+    d[`a6]:.base.wilder[old;`a6;6;trv];
+    d[`a24]:.base.wilder[old;`a24;24;trv];
+    :d];
+  d[`e50]:.base.expo[old;`e50;50;c;p];
+  d[`e12]:.base.expo[old;`e12;12;c;p];
+  d[`e26]:.base.expo[old;`e26;26;c;p];
+  d[`line]:.base.ratio[100f*((d`e12)-d`e26);$[sc=`m5;abs d`e26;d`e26]];
+  d[`signal]:.base.expo[old;`signal;9;d`line;p];
+  if[sc in `m5`d1;d[`run]:.base.runs[old;c;p]];
+  $[sc=`m5;d[`a100]:.base.wilder[old;`a100;100;trv];d[`a50]:.base.wilder[old;`a50;50;trv]];
+  $[sc=`d1;d[`e200]:.base.expo[old;`e200;200;c;p];
+    [d[`e100]:.base.expo[old;`e100;100;c;p];
+     d[`up7]:.base.wilder[old;`up7;7;up];
+     d[`dn7]:.base.wilder[old;`dn7;7;dn];
+     d[`up21]:.base.wilder[old;`up21;21;up];
+     d[`dn21]:.base.wilder[old;`dn21;21;dn]]];
+  d
+  }
+/ Расписание и сопоставимые объёмы подготавливаются один раз для всех семейств.
+.base.frame:{[sc;t;cal;asset;at;days;rv]
+  z:`t`cal`asset`p`at`days`rv!(t;cal;asset;.base.grid[sc;at];at;days;rv);
   z[`c]:"f"$t`close;
-  z[`h]:"f"$t`high;
-  z[`l]:"f"$t`low;
-  z[`v]:"f"$t`volume;
-  z[`cash]:"f"$t`value;
-  $[scale=`m5;.base.m5[z];
-    scale=`h1;.base.h1[z];
-    scale=`h4;.base.h4[z];
-    scale=`d1;.base.d1[z];
-    '"base.scale"]
+  if[sc<>`m1;
+    z[`h]:"f"$t`high;
+    z[`l]:"f"$t`low;
+    if[sc<>`h1;z[`o]:"f"$t`open];
+    if[sc in `h4`d1;z[`v]:"f"$t`volume];
+    if[sc=`d1;z[`cash]:"f"$t`value]];
+  z[`trv]:$[sc=`m1;.base.range t;.base.validRange[z`p;t]];
+  z
   }
+.base.calc:{[sc;z;old]
+  d:.base.recur[sc;z;old];
+  z[`a]:d`atr;
+  z[`sm]:d;
+  r:$[sc=`m1;.base.m1[z];
+    sc=`m5;.base.m5[z];
+    sc=`h1;.base.h1[z];
+    sc=`h4;.base.h4[z];
+    sc=`d1;.base.d1[z];
+    '"base.scale"];
+  (r;d)
+  }
+.base.batch:{[sc;t;cal;asset]
+  at:.base.position[t;cal];
+  rv:.base.volumes[sc;t;cal;at];
+  days:$[sc=`m5;(cal`day)at;`date$()];
+  z:.base.frame[sc;t;cal;asset;at;days;rv];
+  (.base.calc[sc;z;(`symbol$())!()]),(at;days;rv)
+  }
+.base.run:{[scale;t;cal;asset] first .base.batch[scale;t;cal;asset]}
+
 
 / Только зависимости межтаймфреймового графа при выключенной записи основного
 / или отсутствии изменений собственного ряда. Округление на этой границе запрещено.
@@ -851,6 +881,12 @@
   c:"f"$t`close;
   z:`close_distance_from_ema_20_atr`rsi_14!(.base.ratio[c-.base.expavg[20;c;p];a];.base.rsi[14;c;p]);
   if[sc=`m5;z[`atr_normalized_log_return_1]:.base.ratio[.base.lret[1;c;p];.base.ratio[a;abs c]]];
-  if[sc in `m5`h1;z[`relative_volume_at_time_20d]:first .base.volumes[sc;t;cal;at]];
+  z[`atr]:a;
+  if[sc in `m5`h1;
+    rv:(count t)#0n;
+    if[count cal;
+      v:t[`volume](t`begin)?cal`begin;
+      rv:(.base.slotRatio[v;(distinct cal`day)?cal`day;value group .base.classes cal;sc=`m5])at];
+    z[`relative_volume_at_time_20d]:rv];
   z
   };

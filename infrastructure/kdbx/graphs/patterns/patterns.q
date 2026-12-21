@@ -81,20 +81,20 @@
 
 / Прямая хранится как значение при нулевом индексе и наклон.
 .patterns.flat:{[v] ("f"$v),0f};
-.patterns.line:{[v;p]
+.patterns.line:{[v;p;offset]
  a:first p;b:last p;m:(v[b]-v[a])%(b-a);
- (v[a]-a*m),m};
+ (v[a]-(offset+a)*m),m};
 .patterns.val:{[u;i] u[0]+i*u[1]};
 .patterns.span:{[a;b] a+til 1+b-a};
 .patterns.prior:{[d;a;s]
- if[a<=.patterns.trend;:0b];
+ if[(a+d`offset)<=.patterns.trend;:0b];
  r:d[`atr;a-1];delta:d[`cl;a-1]-d[`cl;a-1+.patterns.trend];
  (r>0)&((s*delta)>=.patterns.move*r)};
 .patterns.both:{[u;l;s] $[s=1;(u;l);(neg l;neg u)]};
-.patterns.evalBand:{[p;u;l]
+.patterns.evalBand:{[p;u;l;offset]
  a:p[0]|p[2];b:p[1]&p[3];
  if[a>b;:0n 0n];
- .patterns.val[u;a,b]-.patterns.val[l;a,b]};
+ .patterns.val[u;offset+a,b]-.patterns.val[l;offset+a,b]};
 
 / Сначала сливаем однотипные экстремумы. При одновременных High и Low оставляем
 / сторону, противоположную предыдущей. У первой такой свечи порядка нет.
@@ -114,14 +114,14 @@
 / Состояние кандидата — код, координаты, маска, момент формирования, пробой,
 / пара границ, допустимое направление, ограничение отката, число подтверждений.
 .patterns.step:{[d;k;a]
- i:d`i;c:d[`cl;i];eps:.patterns.br*d`r;st:a 0;
+ t:d`i;i:t+d`offset;c:d[`cl;t];eps:.patterns.br*d`r;st:a 0;
  if[k in 33 34;
    if[(st in 3 4)&i>a 4;
-     if[$[k=33;d[`h;i]>=a 7;d[`l;i]<=a 7];a[0]:5]];
+     if[$[k=33;d[`h;t]>=a 7;d[`l;t]<=a 7];a[0]:5]];
    if[(i-a 4)>.patterns.afterBars;a[0]:5];
    :a];
  if[not null a 7;
-   if[$[1=a 6;d[`l;i]<a 7;d[`h;i]>a 7];a[0]:5;:a]];
+   if[$[1=a 6;d[`l;t]<a 7;d[`h;t]>a 7];a[0]:5;:a]];
  up:.patterns.val[a[5;0];i];dn:.patterns.val[a[5;1];i];
  if[st=2;
    if[(up<=dn)|((i-a 3)>.patterns.awaitBars);a[0]:5;:a];
@@ -148,7 +148,7 @@
 / 3 — первый гэп, 4 — полный остров. Состояние 2 требует полных опор.
 .patterns.offer:{[d;k;a;p;bounds;way;guard;mode]
  n:d`i;firstP:min p;lastP:max p;
- if[(lastP<=d[`dead;k])|((1+lastP-firstP)>d[`mx;k]);:a];
+ if[((lastP+d`offset)<=d[`dead;k])|((1+lastP-firstP)>d[`mx;k]);:a];
  / Завершение окна правых опор допускает признание кандидата на пределе
  / длины, но не делает старый набор допустимым после произвольного ожидания.
  if[((1+n-firstP)>d[`mx;k])&(n<>lastP+d`k);:a];
@@ -160,7 +160,8 @@
  mask:sum flags*(count flags)#.patterns.weights;
  st:$[mode=4;$[way=1;3;4];(mode<>1)&(all flags)&((1+lastP-firstP)>=d[`mn;k]);2;1];
  if[(st=1)&(1+n-firstP)>d[`mx;k];:a];
- b:(st;p;mask;n;$[mode=4;n;0N];bounds;way;guard;sum flags);
+ n+:d`offset;
+ b:(st;p+d`offset;mask;n;$[mode=4;n;0N];bounds;way;guard;sum flags);
  if[st=2;b:.patterns.step[d;k;b];if[5=b 0;:a]];
  .patterns.choose[a;b]};
 .patterns.partial:{[d;k;a;p]
@@ -207,8 +208,8 @@
     k:$[s=1;17;18];v[k]:.patterns.offer[d;k;v k;pp,p 0 2 1 3;(u;l);s;s*bound;0]];
  v};
 .patterns.band:{[d;v;p]
- u:.patterns.line[d`h;p 0 1];l:.patterns.line[d`l;p 2 3];
- w:.patterns.evalBand[p;u;l];if[not all w>0;:v];
+ u:.patterns.line[d`h;p 0 1;d`offset];l:.patterns.line[d`l;p 2 3;d`offset];
+ w:.patterns.evalBand[p;u;l;d`offset];if[not all w>0;:v];
  if[(min p)<(max p)-119;:v];
  r:d`r;ids:.patterns.bandTypes[d;u[1]%r;l[1]%r];
  j:0;
@@ -216,7 +217,7 @@
    k:ids j;j+:1;
    ru:$[k in 3 5 26;.patterns.flat avg d[`h;p 0 1];u];
    rl:$[k in 3 6 25;.patterns.flat avg d[`l;p 2 3];l];
-   w:.patterns.evalBand[p;ru;rl];
+   w:.patterns.evalBand[p;ru;rl;d`offset];
    good:(all w>0)&(max w)>=.patterns.height*r;
    if[k in 4 5 6 7 8;good&:w[0]>w[1]];
    if[k in 23 24 25 26;good&:w[0]<w[1]];
@@ -246,9 +247,9 @@
  if[((last h)=last l)|d[`h;last h]<=d[`l;last l];:v];
  a:0n;b:0n;
  if[((count h)>1)&(last h)>last l;
-   p[0 1]:-2#h;a:(last .patterns.line[d`h;p 0 1])%d`r];
+   p[0 1]:-2#h;a:(last .patterns.line[d`h;p 0 1;d`offset])%d`r];
  if[((count l)>1)&(last l)>last h;
-   p[2 3]:-2#l;b:(last .patterns.line[d`l;p 2 3])%d`r];
+   p[2 3]:-2#l;b:(last .patterns.line[d`l;p 2 3;d`offset])%d`r];
  ids:$[d`daily;1 2 3 4 5 6 7 8 23 24 25 26;1+til 8];j:0;
  do[count ids;
     k:ids j;j+:1;
@@ -272,18 +273,26 @@
             k:9+(s<0);v[k]:.patterns.partial[d;k;v k;p];
             if[d`daily;k+:8;v[k]:.patterns.partial[d;k;v k;p]]]]]];
  v};
+/ Для каждой левой позиции берём только допустимый диапазон правых.
+/ Сохраняем исходный порядок кандидатов без декартова произведения.
+.patterns.ranges:{[lo;hi]
+ n:0|1+hi-lo;
+ a:where n;
+ b:lo[a]+(til count a)-((sums n)-n)[a];
+ (a;b)};
+.patterns.overlap:{[h;l]
+ a:0|l bin (-1 _ h)-1;
+ b:((count l)-2)&l bin 1 _ h;
+ .patterns.ranges[a;b]};
 .patterns.bands:{[d;v]
  h:d`hi;l:d`lo;
  v:.patterns.openBand[d;v];
  v:.patterns.openPole[d;v];
  if[(2>count l)|2>count h;:v];
- ii:(til (count h)-1) cross til (count l)-1;
- y1:ii[;0];y2:ii[;1];
- ok:(h[y1]<=l[1+y2])&l[y2]<=h[1+y1];
- ii:ii where ok;j:0;
- do[count ii;
-   z:ii j;j+:1;
-   p:h[z[0]+0 1],l[z[1]+0 1];
+ ii:.patterns.overlap[h;l];j:0;
+ do[count first ii;
+   p:h[ii[0;j]+0 1],l[ii[1;j]+0 1];
+   j+:1;
    v:.patterns.band[d;v;p]];
  v};
 
@@ -311,16 +320,16 @@
    if[wasTrend&e[1]>e[0];k:21+shift;v[k]:.patterns.partial[d;k;v k;p]];
    :v];
  p:5#p;e:h[p 0 2 4];b:l[p 1 3];outer:e 0 2;
- neck:.patterns.line[l;p 1 3];top:.patterns.flat max e;
+ neck:.patterns.line[l;p 1 3;d`offset];top:.patterns.flat max e;
  if[(abs[e[0]-e[2]]<=r*.patterns.level)&((e[1]-max outer)>=r*.patterns.head)&((min outer)-max b)>=r*.patterns.height;
     k:13+shift;v[k]:.patterns.offer[d;k;v k;p;.patterns.both[top;neck;s];neg s;0n;0]];
  if[not wasTrend;:v];
  if[(((max e)-min e)<=r*.patterns.level)&((min e)-min b)>=r*.patterns.height;
     k:15+shift;v[k]:.patterns.offer[d;k;v k;p;.patterns.both[top;.patterns.flat min b;s];neg s;0n;0]];
  if[(e[0]<e[1])&(e[1]<e[2])&b[0]>b[1];
-    topLine:.patterns.line[h;p 0 4];
-    w:.patterns.evalBand[p 0 4 1 3;topLine;neck];
-    if[(all w>0)&(w[1]>w[0])&(w[1]>=r*.patterns.height)&(abs[e[1]-.patterns.val[topLine;p 2]]<=r*.patterns.fit);
+    topLine:.patterns.line[h;p 0 4;d`offset];
+    w:.patterns.evalBand[p 0 4 1 3;topLine;neck;d`offset];
+    if[(all w>0)&(w[1]>w[0])&(w[1]>=r*.patterns.height)&(abs[e[1]-.patterns.val[topLine;(p 2)+d`offset]]<=r*.patterns.fit);
        k:21+shift;v[k]:.patterns.offer[d;k;v k;p;.patterns.both[topLine;neck;s];0;0n;0]]];
  v};
 .patterns.sharp:{[d;v;p;s]
@@ -349,17 +358,17 @@
  p:(last h),last l;s:$[.patterns.prior[d;min p;1];1;-1];
  if[.patterns.prior[d;min p;s];k:29+(s<0);v[k]:.patterns.partial[d;k;v k;p]];
  if[(3>count h)|3>count l;:v];
- ii:(til (count h)-2) cross til (count l)-2;
- a:ii[;0];b:ii[;1];hi:d[`h;h];lo:d[`l;l];
+ ii:.patterns.overlap[-1 _ h;-1 _ l];
+ a:ii 0;b:ii 1;hi:d[`h;h];lo:d[`l;l];
  ok:(hi[a+1]>hi[a]|hi[a+2])&(lo[b+1]<lo[b]&lo[b+2]);
- ok&:(h[a]<=l[b+1])&(l[b]<=h[a+1])&(h[a+1]<=l[b+2])&l[b+1]<=h[a+2];
- ii:ii where ok;j:0;
+ ok&:(h[a+1]<=l[b+2])&l[b+1]<=h[a+2];
+ ii:flip (a where ok;b where ok);j:0;
  do[count ii;
     a:ii[j;0];b:ii[j;1];j+:1;
     p:raze flip (h[a+0 1 2];l[b+0 1 2]);
-    u0:.patterns.line[d`h;p 0 2];l0:.patterns.line[d`l;p 1 3];
-    u1:.patterns.line[d`h;p 2 4];l1:.patterns.line[d`l;p 3 5];
-    wa:.patterns.evalBand[p 0 2 1 3;u0;l0];wb:.patterns.evalBand[p 2 4 3 5;u1;l1];
+    u0:.patterns.line[d`h;p 0 2;d`offset];l0:.patterns.line[d`l;p 1 3;d`offset];
+    u1:.patterns.line[d`h;p 2 4;d`offset];l1:.patterns.line[d`l;p 3 5;d`offset];
+    wa:.patterns.evalBand[p 0 2 1 3;u0;l0;d`offset];wb:.patterns.evalBand[p 2 4 3 5;u1;l1;d`offset];
     if[(all (wa,wb)>0)&(wa[0]<wa[1])&(wb[0]>wb[1])&((max wa,wb)>=.patterns.height*d`r);
        s:$[.patterns.prior[d;min p;1];1;-1];
        if[.patterns.prior[d;min p;s];k:29+(s<0);v[k]:.patterns.offer[d;k;v k;p;(u1;l1);0;0n;0]]]];
@@ -372,16 +381,16 @@
  k:35+(s<0);j:1;
  while[j<count a;
    p:a[-1 0+j];j+:1;
-   lead:.patterns.line[l;p];
+   lead:.patterns.line[l;p;d`offset];
    if[lead[1]>0;
       e:b where b>last p;
       $[0=count e;v[k]:.patterns.partial[d;k;v k;p];
-        [x1:first e;gap:h[x1]-.patterns.val[lead;x1];sl:(h[x1]-l last p)%(x1-last p);
+        [x1:first e;gap:h[x1]-.patterns.val[lead;x1+d`offset];sl:(h[x1]-l last p)%(x1-last p);
          if[(gap>=.patterns.deviation*d`r)&sl>.patterns.ratio*lead[1];
             e:a where a>x1;
             $[0=count e;v[k]:.patterns.partial[d;k;v k;p,x1];
               [x2:first e;
-               if[(l[x2]<h[x1])&(abs[l[x2]-.patterns.val[lead;x2]]<gap);
+               if[(l[x2]<h[x1])&(abs[l[x2]-.patterns.val[lead;x2+d`offset]]<gap);
                  bd:.patterns.both[.patterns.flat h x1;lead;s];
                  v[k]:.patterns.offer[d;k;v k;p,x1,x2;bd;neg s;0n;0]]]]]]]]];
  v};
@@ -438,7 +447,7 @@
    mid:lows where (lows>b)&lows<e;
    if[0<count mid;
      lowP:last mid where l[mid]=min l mid;
-     lineH:.patterns.line[h;b,e];
+     lineH:.patterns.line[h;b,e;d`offset];
      if[(lineH[1]<=.patterns.slope*d`r)&((h[b]-l[lowP]) within (0f;.patterns.handle*depth));
         bd:.patterns.both[lineH;.patterns.flat l lowP;s];
         v[k]:.patterns.offer[d;k;v k;points,lowP,e;bd;s;0n;0]]]];
@@ -452,9 +461,10 @@
  if[0<count a;
    if[(.patterns.prior[d;last a;s])&h[last a]>l[last lo];
       v[k]:.patterns.partial[d;k;v k;(last a),last lo]]];
- idx:hi cross hi;
- a:idx[;0];b:idx[;1];
- idx:idx where ((b-a) within 19 119)&abs[h[a]-h b]<=.patterns.level*d`r;
+ pairs:.patterns.ranges[1+hi bin hi+18;hi bin hi+119];
+ a:hi pairs 0;b:hi pairs 1;
+ ok:abs[h[a]-h b]<=.patterns.level*d`r;
+ idx:flip (a where ok;b where ok);
  j:0;do[count idx;v:.patterns.handlePair[d;v;s;idx j;hi;lo];j+:1];
  v};
 
@@ -522,18 +532,24 @@
 .patterns.subPiv:{[v;i;k]
  a:1+v bin i-150;b:1+v bin i-k;
  (a;b-a) sublist v};
-.patterns.series:{[scale;t;piv]
+/ Координаты кандидата и уравнения его границ храним в абсолютных
+/ индексах ряда. Окно поиска опор не ограничивает срок жизни кандидата.
+.patterns.zero:{[scale]
+ n:$[scale=`d1;37;15];
+ (n#enlist ();n#-1)};
+.patterns.block:{[scale;t;piv;start;offset;seed]
  daily:scale=`d1;
  ids:$[daily;36;14];
  labels:raze ids#.patterns.fields;
- v:(ids+1)#enlist ();n:count t;
- d:`daily`h`l`cl`atr`k!(daily;"f"$t`high;"f"$t`low;"f"$t`close;piv`atr;piv`k);
+ v:first seed;n:(count t)-start;
+ d:`daily`h`l`cl`atr`k`offset!(daily;"f"$t`high;"f"$t`low;"f"$t`close;piv`atr;piv`k;offset);
  d[`nl]:neg d`l;d[`nh]:neg d`h;
  d[`mn]:$[daily;.patterns.mind1;.patterns.minh4];
  d[`mx]:$[daily;.patterns.maxd1;.patterns.maxh4];
- d[`dead]:(ids+1)#-1;
- rows:n#enlist ();i:0;
+ d[`dead]:last seed;
+ rows:n#enlist ();i:start;before:seed;
  do[n;
+   if[i=(count t)-1;before:(v;d`dead)];
    d[`i]:i;d[`r]:d[`atr;i];
    ok:(d[`r]>0)&not any null (d[`h;i];d[`l;i];d[`cl;i]);
    if[ok;
@@ -544,9 +560,12 @@
       work:.patterns.settle[d;v;.patterns.findAll[d;v]];
       v:work 0;d[`dead]:work 1];
    if[not ok;v:(ids+1)#enlist ()];
-   rows[i]:.patterns.emit[i;v;ok];
+   rows[i-start]:.patterns.emit[offset+i;v;ok];
    i+:1];
- labels!flip rows};
+ data:labels!flip rows;
+ `data`after`before!(data;(v;d`dead);before)};
+.patterns.series:{[scale;t;piv]
+ .patterns.block[scale;t;piv;0;0;.patterns.zero scale]`data};
 
 / Не заменяем пропущенную дневную строку произвольным более старым статусом.
 / Сопоставление производится по правым исключающим границам календарей.

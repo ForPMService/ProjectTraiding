@@ -9,6 +9,7 @@
 .sch.scale:.sch.candles!.sch.scales;
 .sch.groups:`base`mtf`geometry`patterns;
 .sch.blank:{[c] $[c="*";();c$()]};
+.sch.byOwner:{[a;grp] a[`field] where grp=a`owner};
 .sch.tableDef:{[nm]
   a:.sch.fields where nm=.sch.fields`table;
   ky:`ordkey xasc a where 0<a`ordkey;
@@ -17,11 +18,22 @@
   .sch.must[(1=count ver)&(count a)=count distinct a`field;"bad schema"];
   .sch.must[(raw`field)~(count raw)#a`field;"source columns must come first"];
   t:flip (a`field)!.sch.blank each a`typ;
-  `raw`full`k`clock`ver`types`owners!(raw`field;t;ky`field;ky[1;`field];first ver;(a`field)!a`typ;(a`field)!a`owner)
+  / Горячий путь получает готовые списки из схемы, без фильтра дочерних полей.
+  own:.sch.groups!.sch.byOwner[a;] each .sch.groups;
+  txt:a[`field] where "*"=a`typ;
+  calc:a[`field] where `calc=a`kind;
+  d:`raw`full`k`clock`ver`types`owners!(raw`field;t;ky`field;ky[1;`field];first ver;(a`field)!a`typ;(a`field)!a`owner);
+  d,`owned`strings`calc`rawTypes!(own;txt;calc;type each (flip t)raw`field)
   };
 .sch.defs:.sch.names!.sch.tableDef each .sch.names;
 .sch.spec:{[nm] .sch.must[nm in .sch.names;"unknown table"];.sch.defs nm};
-.sch.owned:{[nm;grp] d:.sch.defs[nm]`owners;(key d) where (value d) in (),grp};
+.sch.owned:{[nm;grp]
+  if[1=count grp;
+    g:first (),grp;
+    if[g in .sch.groups;:.sch.defs[nm;`owned;g]]];
+  d:.sch.defs[nm]`owners;
+  (key d) where (value d) in (),grp
+  };
 .sch.project:{[t;cs] flip cs!(flip t)cs};
 .sch.raw:{[nm] d:.sch.spec nm;.sch.project[d`full;d`raw]};
 .sch.blanks:{[nm;n] n#(.sch.defs[nm]`full)};
@@ -32,11 +44,11 @@
   .sch.must[(cols t)~d`raw;"raw columns or order"];
   c:d`raw;
   a:flip t;
-  b:flip .sch.raw nm;
+  b:d`rawTypes;
   i:0;
   do[count c;
     f:c i;v:a f;
-    if[not (type v)=type b f;'"input column type: ",string f];
+    if[not (type v)=b i;'"input column type: ",string f];
     if["*"=(d`types)f;.sch.must[all .sch.validText each v;"expected string or 0x"]];
     if[(type v) in 8 9h;.sch.must[not any (abs v)=0w;"infinite source value"]];
     i+:1];
@@ -53,9 +65,8 @@
   };
 .sch.pack:{[nm;t]
   d:.sch.defs nm;
-  f:cols d`full;
-  if[(count f)=count d`raw;:t];
-  calc:(count d`raw) _ f;
+  calc:d`calc;
+  if[0=count calc;:t];
   flip (flip t),calc!{[n;typ] n#typ$()}[count t;] each (d`types)calc
   };
 .sch.cast:{[c;v]

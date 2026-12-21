@@ -1,6 +1,32 @@
 / Межтаймфреймовые признаки. Интервалы календаря [begin,stop), время UTC.
 / Все векторы одного инструмента в хронологическом порядке. Отсутствие
 / ожидаемой строки не разрешает использовать соседнюю фактическую.
+/ Состав семейства одинаков на полном и ограниченном проходах.
+.mtf.targets:`m5`h1`h4`d1;
+.mtf.parents:`h1`h4`d1;
+.mtf.owned:.mtf.targets!.sch.owned[;`mtf]each .sch.byScale .mtf.targets;
+.mtf.volMinute:`last_minute_volume_share`minute_volume_share_slope;
+.mtf.minutes:`minute_1_atr_normalized_log_return`minute_2_atr_normalized_log_return`minute_3_atr_normalized_log_return`minute_4_atr_normalized_log_return`minute_5_atr_normalized_log_return`rising_minute_count`minute_direction_change_count`last_minute_volume_share`minute_volume_share_slope`last_minute_true_range_to_5m_range`missing_minute_count`relative_realized_variance_at_time_1m_20d;
+.mtf.vRatio:enlist `mtf_log_relative_volume_ratio_5m_1h;
+.mtf.trade5:`mtf_trade_volume_imbalance_gap_5m_1h`mtf_trade_volume_imbalance_vs_1d_ema_20_position;
+.mtf.price5:`mtf_ema_20_position_consensus_1h_4h_1d`mtf_local_ema_20_position_alignment_1h_4h_1d`mtf_impulse_vs_4h_ema_20_position`mtf_rsi_gap_5m_1h`mtf_rsi_gap_5m_4h;
+.mtf.price1:`mtf_rsi_gap_1h_4h`mtf_ema_20_position_alignment_1h_4h;
+.mtf.price4:`mtf_rsi_gap_4h_1d`mtf_ema_20_position_alignment_4h_1d;
+.mtf.level4:`mtf_completed_high_level_distance_4h_1d_20_atr`mtf_completed_low_level_distance_4h_1d_20_atr;
+.mtf.level5:(.mtf.owned `m5) except .mtf.minutes,.mtf.vRatio,.mtf.trade5,.mtf.price5;
+.mtf.levelBy:.mtf.parents!{.mtf.level5 where (string .mtf.level5) like x}each ("*_1h_*";"*_4h_*";"*_1d_*");
+.mtf.tradeRefs:`mtf_trade_volume_imbalance_gap_1h_4h`mtf_trade_volume_imbalance_gap_1h_1d`mtf_flow_prior_concentration_asymmetry_alignment_1h_1d`mtf_trade_volume_imbalance_vs_1d_individual_net_position;
+.mtf.bookRefs:`mtf_median_bid_ask_spread_ratio_1h_1d`mtf_log_relative_order_book_depth_ratio_1h_1d;
+.mtf.oiRefs:`mtf_individual_net_position_change_alignment_4h_1d`mtf_open_interest_change_alignment_4h_1d;
+.mtf.tradeCols:`trade_volume_imbalance`buy_dominant_interval_share`close_distance_from_trade_vwap_atr`trade_volume_imbalance_change`relative_trade_count_at_time_20d`relative_daily_trade_count_20d;
+.mtf.bookCols:`median_bid_ask_spread_bps`maximum_bid_ask_spread_bps`mean_best_level_order_book_imbalance`closing_best_level_order_book_imbalance`relative_order_book_depth_at_time_20d`relative_daily_order_book_depth_20d;
+.mtf.orderCols:`order_placement_volume_imbalance`order_cancellation_volume_imbalance`cancellation_to_placement_volume_ratio;
+.mtf.oiCols:`relative_open_interest_change`volume_to_open_interest_ratio`relative_open_interest_20;
+.mtf.fizCols:`relative_individual_net_position_change`individual_net_position_share;
+.mtf.hhiCols:{x where (string x) like "hhi_*"} .mtf.owned `d1;
+.mtf.pathCols:`realized_volatility_5m`downside_semivariance_share_5m`intrabar_efficiency_ratio_5m`relative_realized_variance_at_time_5m_20d`jump_variation_share_5m`mean_realized_variance_5d`mean_realized_variance_22d`daily_realized_variance_to_previous_5d_ratio`mean_realized_variance_5d_to_22d_ratio`variance_ratio_5m_1h_20d`seasonality_adjusted_variance_ratio_5m_1h_20d`variance_ratio_5m_4h_20d`seasonality_adjusted_variance_ratio_5m_4h_20d;
+.mtf.slotCols:`relative_trade_count_at_time_20d`relative_daily_trade_count_20d`relative_order_book_depth_at_time_20d`relative_daily_order_book_depth_20d`relative_realized_variance_at_time_5m_20d;
+.mtf.families:.mtf.tradeCols,.mtf.bookCols,.mtf.orderCols,.mtf.oiCols,.mtf.fizCols,.mtf.hhiCols,.mtf.pathCols;
 .mtf.ok:{[p;x] ?[p;"f"$x;0n]};
 .mtf.rat:{[a;b] ("f"$a)%.mtf.ok[b>0;b]};
 .mtf.lr:{[a;b] log .mtf.rat[.mtf.ok[a>0;a];b]};
@@ -17,6 +43,7 @@
 .mtf.bv:{[ctx;s;f;j]
   if[not s in key ctx`base;:(count j)#0n];
   d:ctx[`base;s];
+  if[0=count d;:(count j)#0n];
   if[not f in key d;:(count j)#0n];
   "f"$(d f)j};
 .mtf.feature:{[ctx;s;f;tm]
@@ -37,7 +64,11 @@
   if[mode=`rms;:.mtf.ok[good;sqrt 20 mavg a*a]];
   i:where good;
   out:n#0n;
-  if[count i;out[i]:med each a (flip i-/:til 20)];
+  k:0;
+  while[k<count i;
+    j:(k;4096) sublist i;
+    out[j]:med each a (flip j-/:til 20);
+    k+:4096];
   out};
 .mtf.rolling:{[t;c;v;mode]
   if[0=count c;:(count t)#0n];
@@ -50,8 +81,12 @@
 
 / Предельные цены за ровно 20 завершённых ожидаемых интервалов B.
 .mtf.band:{[ctx;s;tm]
-  c:ctx[`cals;s];t:ctx[`bars;s];
-  if[0=count c;:2#enlist (count tm)#0n];
+  c:ctx[`cals;s];t:$[`bands in key ctx;ctx[`bands;s];ctx[`bars;s]];
+  if[(0=count c)|0=count t;:2#enlist (count tm)#0n];
+  if[`bands in key ctx;
+    j:c[`stop] bin tm;
+    lo:0|(min j)-19;
+    c:(lo;1+(max j)-lo) sublist c];
   k:t[`begin]?c`begin;
   h:"f"$t[`high] k;l:"f"$t[`low] k;
   u:20 mmax h;v:20 mmin l;
@@ -76,12 +111,13 @@
   valid:stopAt=b+0D00:05:00;
   ix:m[`begin]?/:b+/:"n"$60000000000*til 5;
   full:valid&0=sum (count m)=ix;
-  out:.mtf.blank[`minute_1_atr_normalized_log_return`minute_2_atr_normalized_log_return`minute_3_atr_normalized_log_return`minute_4_atr_normalized_log_return`minute_5_atr_normalized_log_return`rising_minute_count`minute_direction_change_count`last_minute_volume_share`minute_volume_share_slope`last_minute_true_range_to_5m_range`missing_minute_count`relative_realized_variance_at_time_1m_20d;n];
+  out:.mtf.blank[.mtf.minutes;n];
   out[`missing_minute_count]:.mtf.ok[valid;sum (count m)=ix];
   if[not any full;:out];
   cc:"f"$m[`close]ix;
   ret:.mtf.lr'[cc;(enlist "f"$t`open),(-1 _ cc)];
-  a:.mtf.rat[(.base.atr[14;m])last ix;abs last cc];
+  atr:$[`minuteAtr in key ctx;ctx`minuteAtr;`minuteFull in key ctx;(ctx`minuteFull)last ix;(.base.atr[14;m])last ix];
+  a:.mtf.rat[atr;abs last cc];
   i:0;lastRet:n#0f;sw:n#0f;rv:n#0f;pos:n#0f;
   do[5;
     x:ret i;
@@ -104,13 +140,17 @@
   valid:all (not null each h)&not null each l;
   valid:valid&(t[`open]=m[`open]first ix)&t[`close]=m[`close]last ix;
   valid&(t[`high]=max h)&t[`low]=min l};
-.mtf.minuteV:{[t;m;ix;full]
+.mtf.volumeShares:{[m;ix;full]
   v:m[`volume]ix;
   vtot:.mtf.ok[full&all v>=0;sum v];
   vls:((v 3)-(v 1))+2*((v 4)-v 0);
+  `last_minute_volume_share`minute_volume_share_slope!(.mtf.rat[last v;vtot];.mtf.rat[vls;10*vtot])};
+.mtf.minuteV:{[t;m;ix;full]
   h:"f"$m[`high]last ix;l:"f"$m[`low]last ix;p:"f"$m[`close]ix 3;
   tr:.mtf.ok[full&not (null h)|(null l)|null p;(h-l)|((abs h-p)|abs l-p)];
-  `last_minute_volume_share`minute_volume_share_slope`last_minute_true_range_to_5m_range!(.mtf.rat[last v;vtot];.mtf.rat[vls;10*vtot];.mtf.rat[tr;("f"$t`high)-"f"$t`low])};
+  z:.mtf.volumeShares[m;ix;full];
+  z[`last_minute_true_range_to_5m_range]:.mtf.rat[tr;("f"$t`high)-"f"$t`low];
+  z};
 
 / Для H1, H4, D1 сначала готовим наборы ожидаемых пятиминутных позиций.
 / Группы всегда содержат исходные позиции календаря, в том числе позиции без сделок.
@@ -332,6 +372,13 @@
   z:.mtf.trade[s;t;c;g;b;atr],.mtf.book[s;t;c;g;env`book;env`future];
   if[env`future;:z,.mtf.oi[s;t;c;g;b]];
   z,.mtf.order[env`orders;g]};
+.mtf.pathStats:{[s;u;c;g;f;m]
+  z:.mtf.path[g;f;m;s];
+  rv:z[`realized_volatility_5m]*z`realized_volatility_5m;
+  if[s=`d1;z:z,.mtf.har[rv;u;c]];
+  if[s<>`d1;z[`relative_realized_variance_at_time_5m_20d]:.mtf.rel[u;c;rv]];
+  if[s<>`h1;z:z,.mtf.segStats[s;u;c;f;g;m]];
+  z};
 .mtf.agg:{[s;t;c;ctx]
   f:ctx[`cals;`m5];m:ctx[`bars;`m5];
   gi:.mtf.groups[t;c;f];
@@ -339,13 +386,10 @@
   if[0=count g;:(0#`)!()];
   sel:gi 0;
   u:t sel;
-  z:.mtf.path[g;f;m;s];
-  rv:z[`realized_volatility_5m]*z`realized_volatility_5m;
-  if[s=`d1;z:z,.mtf.har[rv;u;c]];
-  if[s<>`d1;z[`relative_realized_variance_at_time_5m_20d]:.mtf.rel[u;c;rv]];
-  if[s<>`h1;z:z,.mtf.segStats[s;u;c;f;g;m]];
+  z:.mtf.pathStats[s;u;c;g;f;m];
   if[`feeds in key ctx;
-    z:z,.mtf.stats[s;u;c;g;(.base.atrOn[14;s;t;c]) sel;ctx`feeds]];
+    atr:$[`atr in key ctx[`base;s];ctx[`base;s;`atr];.base.atrOn[14;s;t;c]];
+    z:z,.mtf.stats[s;u;c;g;atr sel;ctx`feeds]];
   .mtf.pick[z;sel?til count t]};
 .mtf.flow:{[s;ctx;asset]
   t:ctx[`bars;s];c:ctx[`cals;s];n:count t;
@@ -375,10 +419,16 @@
   calIx:c[`begin]?t`begin;
   priorIx:t[`begin]?c[`begin]calIx-1;
   cp:.mtf.ok[calIx<count c;t[`close]priorIx];
-  at:.base.atrOn[14;`m5;t;c];
-  h:.mtf.levels[ctx;`h1;t;at;cp;`mtf_close_to_1h_completed_high_20_atr`mtf_close_to_1h_completed_low_20_atr`mtf_high_to_1h_completed_high_20_atr`mtf_low_to_1h_completed_low_20_atr`mtf_1h_completed_level_breakout_status_20`mtf_1h_completed_level_rejection_status_20];
-  p:.mtf.levels[ctx;`h4;t;at;cp;`mtf_close_to_4h_completed_high_20_atr`mtf_close_to_4h_completed_low_20_atr`mtf_high_to_4h_completed_high_20_atr`mtf_low_to_4h_completed_low_20_atr`mtf_4h_completed_level_breakout_status_20`mtf_4h_completed_level_rejection_status_20];
-  d:.mtf.levels[ctx;`d1;t;at;cp;`mtf_close_to_1d_completed_high_20_atr`mtf_close_to_1d_completed_low_20_atr`mtf_high_to_1d_completed_high_20_atr`mtf_low_to_1d_completed_low_20_atr`mtf_1d_completed_level_breakout_status_20`mtf_1d_completed_level_rejection_status_20];
+  if[`prior in key ctx;cp:ctx`prior];
+  at:$[`atr5 in key ctx;ctx`atr5;.base.atrOn[14;`m5;t;c]];
+  want:$[`want in key ctx;ctx`want;.mtf.owned `m5];
+  h:p:d:(`symbol$())!();
+  if[any want in .mtf.levelBy `h1;
+    h:.mtf.levels[ctx;`h1;t;at;cp;`mtf_close_to_1h_completed_high_20_atr`mtf_close_to_1h_completed_low_20_atr`mtf_high_to_1h_completed_high_20_atr`mtf_low_to_1h_completed_low_20_atr`mtf_1h_completed_level_breakout_status_20`mtf_1h_completed_level_rejection_status_20]];
+  if[any want in .mtf.levelBy `h4;
+    p:.mtf.levels[ctx;`h4;t;at;cp;`mtf_close_to_4h_completed_high_20_atr`mtf_close_to_4h_completed_low_20_atr`mtf_high_to_4h_completed_high_20_atr`mtf_low_to_4h_completed_low_20_atr`mtf_4h_completed_level_breakout_status_20`mtf_4h_completed_level_rejection_status_20]];
+  if[any want in .mtf.levelBy `d1;
+    d:.mtf.levels[ctx;`d1;t;at;cp;`mtf_close_to_1d_completed_high_20_atr`mtf_close_to_1d_completed_low_20_atr`mtf_high_to_1d_completed_high_20_atr`mtf_low_to_1d_completed_low_20_atr`mtf_1d_completed_level_breakout_status_20`mtf_1d_completed_level_rejection_status_20]];
   h,p,d};
 .mtf.m5flow:{[t;c;asset;ctx]
   r:(count t)#0n;
@@ -387,57 +437,80 @@
   ts:ctx[`extra;$[asset[`market]=`futures;`moex_trade_stats_5m_futures;`moex_trade_stats_5m_stock]];
   j:ts[`source_time]?(.mtf.stamps[c;ctx]) (c[`begin]?t`begin);
   .mtf.imb["j"$ts[`vol_b]j;"j"$ts[`vol_s]j]};
-.mtf.m5:{[t;c;asset;ctx]
+.mtf.m5links:{[t;c;asset;ctx]
   b:t`begin;e:c[`stop] (c[`begin]?b);
   j:til count t;
-  h:.mtf.ema[ctx;`h1;e];p:.mtf.ema[ctx;`h4;e];d:.mtf.ema[ctx;`d1;e];
-  sig:(h+p+d)%3;
-  x:.mtf.sgn .mtf.bv[ctx;`m5;`close_distance_from_ema_20_atr;j];
-  ret:.mtf.bv[ctx;`m5;`atr_normalized_log_return_1;j];
-  r:.mtf.bv[ctx;`m5;`rsi_14;j];
-  out:`mtf_ema_20_position_consensus_1h_4h_1d`mtf_local_ema_20_position_alignment_1h_4h_1d`mtf_impulse_vs_4h_ema_20_position!(sig;x*sig;p*ret);
-  out[`mtf_rsi_gap_5m_1h]:(r-.mtf.rsi[ctx;`h1;e])%100;
-  out[`mtf_rsi_gap_5m_4h]:(r-.mtf.rsi[ctx;`h4;e])%100;
-  imb:.mtf.m5flow[t;c;asset;ctx];
-  out[`mtf_trade_volume_imbalance_gap_5m_1h]:imb-.mtf.past[ctx;`h1;b;`trade_volume_imbalance;`pubTrade];
-  v:.mtf.bv[ctx;`m5;`relative_volume_at_time_20d;j];
-  out[`mtf_log_relative_volume_ratio_5m_1h]:.mtf.lr[v;.mtf.feature[ctx;`h1;`relative_volume_at_time_20d;b]];
-  out[`mtf_trade_volume_imbalance_vs_1d_ema_20_position]:imb*d;
-  out,.mtf.m5levels[ctx;t;c],.mtf.minute[t;c;ctx]};
+  want:$[`want in key ctx;ctx`want;.mtf.owned `m5];
+  out:(`symbol$())!();
+  if[any .mtf.price5 in want;
+    h:.mtf.ema[ctx;`h1;e];p:.mtf.ema[ctx;`h4;e];d:.mtf.ema[ctx;`d1;e];
+    sig:(h+p+d)%3;
+    x:.mtf.sgn .mtf.bv[ctx;`m5;`close_distance_from_ema_20_atr;j];
+    ret:.mtf.bv[ctx;`m5;`atr_normalized_log_return_1;j];
+    r:.mtf.bv[ctx;`m5;`rsi_14;j];
+    out:`mtf_ema_20_position_consensus_1h_4h_1d`mtf_local_ema_20_position_alignment_1h_4h_1d`mtf_impulse_vs_4h_ema_20_position!(sig;x*sig;p*ret);
+    out[`mtf_rsi_gap_5m_1h]:(r-.mtf.rsi[ctx;`h1;e])%100;
+    out[`mtf_rsi_gap_5m_4h]:(r-.mtf.rsi[ctx;`h4;e])%100];
+  if[any .mtf.trade5 in want;
+    imb:$[`imb5 in key ctx;ctx`imb5;.mtf.m5flow[t;c;asset;ctx]];
+    if[`mtf_trade_volume_imbalance_gap_5m_1h in want;
+      out[`mtf_trade_volume_imbalance_gap_5m_1h]:imb-.mtf.past[ctx;`h1;b;`trade_volume_imbalance;`pubTrade]];
+    if[`mtf_trade_volume_imbalance_vs_1d_ema_20_position in want;
+      if[not any .mtf.price5 in want;d:.mtf.ema[ctx;`d1;e]];
+      out[`mtf_trade_volume_imbalance_vs_1d_ema_20_position]:imb*d]];
+  if[`mtf_log_relative_volume_ratio_5m_1h in want;
+    v:.mtf.bv[ctx;`m5;`relative_volume_at_time_20d;j];
+    out[`mtf_log_relative_volume_ratio_5m_1h]:.mtf.lr[v;.mtf.feature[ctx;`h1;`relative_volume_at_time_20d;b]]];
+  out};
+.mtf.m5:{[t;c;asset;ctx]
+  .mtf.m5links[t;c;asset;ctx],.mtf.m5levels[ctx;t;c],.mtf.minute[t;c;ctx]};
 .mtf.h1:{[t;c;ctx]
   b:t`begin;e:c[`stop] (c[`begin]?b);
   j:til count t;
   z:ctx[`flows;`h1];
+  want:$[`want in key ctx;ctx`want;.mtf.owned `h1];
   iv:z`trade_volume_imbalance;
-  r:.mtf.bv[ctx;`h1;`rsi_14;j];
-  u:.mtf.sgn .mtf.bv[ctx;`h1;`close_distance_from_ema_20_atr;j];
-  z[`mtf_rsi_gap_1h_4h]:(r-.mtf.rsi[ctx;`h4;e])%100;
-  z[`mtf_ema_20_position_alignment_1h_4h]:u*.mtf.ema[ctx;`h4;e];
-  z[`mtf_trade_volume_imbalance_gap_1h_4h]:iv-.mtf.past[ctx;`h4;b;`trade_volume_imbalance;`pubTrade];
-  z[`mtf_trade_volume_imbalance_gap_1h_1d]:iv-.mtf.past[ctx;`d1;b;`trade_volume_imbalance;`pubTrade];
-  z[`mtf_median_bid_ask_spread_ratio_1h_1d]:.mtf.rat[z`median_bid_ask_spread_bps;.mtf.past[ctx;`d1;b;`median_bid_ask_spread_bps;`pubBook]];
-  z[`mtf_log_relative_order_book_depth_ratio_1h_1d]:.mtf.lr[z`relative_order_book_depth_at_time_20d;.mtf.past[ctx;`d1;b;`relative_daily_order_book_depth_20d;`pubBook]];
-  x:.mtf.past[ctx;`d1;b;`hhi_agressive_buy;`pubHI];
-  y:.mtf.past[ctx;`d1;b;`hhi_agressive_sell;`pubHI];
-  z[`mtf_flow_prior_concentration_asymmetry_alignment_1h_1d]:iv*(x-y);
-  z[`mtf_trade_volume_imbalance_vs_1d_individual_net_position]:iv*.mtf.sgn .mtf.past[ctx;`d1;b;`individual_net_position_share;`pubFiz];
+  if[any .mtf.price1 in want;
+    r:.mtf.bv[ctx;`h1;`rsi_14;j];
+    u:.mtf.sgn .mtf.bv[ctx;`h1;`close_distance_from_ema_20_atr;j];
+    z[`mtf_rsi_gap_1h_4h]:(r-.mtf.rsi[ctx;`h4;e])%100;
+    z[`mtf_ema_20_position_alignment_1h_4h]:u*.mtf.ema[ctx;`h4;e]];
+  if[`mtf_trade_volume_imbalance_gap_1h_4h in want;
+    z[`mtf_trade_volume_imbalance_gap_1h_4h]:iv-.mtf.past[ctx;`h4;b;`trade_volume_imbalance;`pubTrade]];
+  if[`mtf_trade_volume_imbalance_gap_1h_1d in want;
+    z[`mtf_trade_volume_imbalance_gap_1h_1d]:iv-.mtf.past[ctx;`d1;b;`trade_volume_imbalance;`pubTrade]];
+  if[`mtf_median_bid_ask_spread_ratio_1h_1d in want;
+    z[`mtf_median_bid_ask_spread_ratio_1h_1d]:.mtf.rat[z`median_bid_ask_spread_bps;.mtf.past[ctx;`d1;b;`median_bid_ask_spread_bps;`pubBook]]];
+  if[`mtf_log_relative_order_book_depth_ratio_1h_1d in want;
+    z[`mtf_log_relative_order_book_depth_ratio_1h_1d]:.mtf.lr[z`relative_order_book_depth_at_time_20d;.mtf.past[ctx;`d1;b;`relative_daily_order_book_depth_20d;`pubBook]]];
+  if[`mtf_flow_prior_concentration_asymmetry_alignment_1h_1d in want;
+    x:.mtf.past[ctx;`d1;b;`hhi_agressive_buy;`pubHI];
+    y:.mtf.past[ctx;`d1;b;`hhi_agressive_sell;`pubHI];
+    z[`mtf_flow_prior_concentration_asymmetry_alignment_1h_1d]:iv*(x-y)];
+  if[`mtf_trade_volume_imbalance_vs_1d_individual_net_position in want;
+    z[`mtf_trade_volume_imbalance_vs_1d_individual_net_position]:iv*.mtf.sgn .mtf.past[ctx;`d1;b;`individual_net_position_share;`pubFiz]];
   z};
 .mtf.h4:{[t;c;ctx]
   b:t`begin;e:c[`stop] (c[`begin]?b);
   j:til count t;
   z:ctx[`flows;`h4];
-  r:.mtf.bv[ctx;`h4;`rsi_14;j];
-  u:.mtf.sgn .mtf.bv[ctx;`h4;`close_distance_from_ema_20_atr;j];
-  z[`mtf_rsi_gap_4h_1d]:(r-.mtf.rsi[ctx;`d1;e])%100;
-  z[`mtf_ema_20_position_alignment_4h_1d]:u*.mtf.ema[ctx;`d1;e];
-  h:.mtf.band[ctx;`h4;b];d:.mtf.band[ctx;`d1;b];
-  a:.base.atrOn[14;`h4;t;c];
-  z[`mtf_completed_high_level_distance_4h_1d_20_atr]:.mtf.rat[abs (h 0)-d 0;a];
-  z[`mtf_completed_low_level_distance_4h_1d_20_atr]:.mtf.rat[abs (h 1)-d 1;a];
-  x:.mtf.past[ctx;`d1;b;`relative_individual_net_position_change;`pubFiz];
-  y:.mtf.past[ctx;`d1;b;`relative_open_interest_change;`pubTrade];
-  z[`mtf_individual_net_position_change_alignment_4h_1d]:(.mtf.sgn x)*.mtf.sgn z`relative_individual_net_position_change;
-  z[`mtf_open_interest_change_alignment_4h_1d]:(.mtf.sgn y)*.mtf.sgn z`relative_open_interest_change;
+  want:$[`want in key ctx;ctx`want;.mtf.owned `h4];
+  if[any .mtf.price4 in want;
+    r:.mtf.bv[ctx;`h4;`rsi_14;j];
+    u:.mtf.sgn .mtf.bv[ctx;`h4;`close_distance_from_ema_20_atr;j];
+    z[`mtf_rsi_gap_4h_1d]:(r-.mtf.rsi[ctx;`d1;e])%100;
+    z[`mtf_ema_20_position_alignment_4h_1d]:u*.mtf.ema[ctx;`d1;e]];
+  if[any .mtf.level4 in want;
+    h:.mtf.band[ctx;`h4;b];d:.mtf.band[ctx;`d1;b];
+    a:$[`atr4 in key ctx;ctx`atr4;.base.atrOn[14;`h4;t;c]];
+    z[`mtf_completed_high_level_distance_4h_1d_20_atr]:.mtf.rat[abs (h 0)-d 0;a];
+    z[`mtf_completed_low_level_distance_4h_1d_20_atr]:.mtf.rat[abs (h 1)-d 1;a]];
+  if[`mtf_individual_net_position_change_alignment_4h_1d in want;
+    x:.mtf.past[ctx;`d1;b;`relative_individual_net_position_change;`pubFiz];
+    z[`mtf_individual_net_position_change_alignment_4h_1d]:(.mtf.sgn x)*.mtf.sgn z`relative_individual_net_position_change];
+  if[`mtf_open_interest_change_alignment_4h_1d in want;
+    y:.mtf.past[ctx;`d1;b;`relative_open_interest_change;`pubTrade];
+    z[`mtf_open_interest_change_alignment_4h_1d]:(.mtf.sgn y)*.mtf.sgn z`relative_open_interest_change];
   z};
 .mtf.run:{[s;t;c;asset;ctx]
   keysOut:.sch.owned[.sch.byScale s;`mtf];

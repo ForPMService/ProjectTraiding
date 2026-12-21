@@ -1,6 +1,6 @@
 / Публичные команды. Имена и типы колонок печатаются самим процессом q.
 .api.status:{[]
-  `revision`opened`history`unfinished`graphs`stamp`parts`rows!(.cfg.revision;.db.opened;.ctl.history;.db.busy;.db.enabled;.db.stamp;count .db.parts;sum .db.parts`cnt)
+  `revision`opened`history`unfinished`graphs`stamp`parts`rows`package!(.cfg.revision;.db.opened;.ctl.history;.db.busy;.db.enabled;.db.stamp;count .db.parts;sum .db.parts`cnt;"1.2.0")
   };
 .api.schema:{[] .sch.fields};
 .api.input:{[nm] .sch.raw nm};
@@ -9,17 +9,21 @@
 .api.calendar:{[s;sc;c] .ctl.calendar[s;sc;c]};
 .api.begin:{[] .ctl.begin[]};
 .api.finish:{[] .ctl.finish[]};
-.api.put:{[nm;s;t] .ctl.check[];.ctl.receive[.io.write[nm;s;t];0b]};
-.api.page:{[nm;s;t]
-  .ctl.check[];
-  .sch.must[.ctl.history;"call begin first"];
-  .ctl.receive[.io.writeAgainst[nm;s;t;.ctl.before[nm;s]];1b]
+
+.api.put:{[nm;s;t] .ctl.put[nm;s;t]};
+.api.putMany:{[items] .ctl.putMany items};
+.api.page:{[nm;s;t] .hist.page[nm;s;t]};
+.api.confirm:{[expected]
+  .sch.must[(expected=.hist.paged)&(type expected) in -6 -7h;"incomplete history"];
+  .ctl.finish[]
   };
 .api.erase:{[nm;s;lo;hi]
   .ctl.check[];
-  if[.ctl.history;.ctl.before[nm;s]];
-  .ctl.receive[.io.remove[nm;s;lo;hi];.ctl.history]
+  if[.ctl.history;:.hist.erase[nm;s;lo;hi]];
+  .ctl.receive .io.remove[nm;s;lo;hi]
   };
+.api.diagnose:{[s] .ctl.setup[];.diag.coverage s};
+.api.metrics:{[] .meter.read[]};
 .api.rebuild:{[] .ctl.setup[];.ctl.commit[.ctl.empty;1b]};
 .api.graphs:{[names]
   .ctl.setup[];
@@ -45,3 +49,4 @@
   .db.mark 1b;
   .plan.switch[.ctl.empty;`symbol$();enlist grp]
   };
+.api.cancel:{[] .hist.cancel[]};

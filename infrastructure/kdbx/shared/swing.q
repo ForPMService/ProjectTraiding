@@ -60,3 +60,44 @@
     lo:lo where lo>=a];
   `hi`lo!(hi;lo)
   }
+
+/ На голове обе ветви используют одну проверку опор и один ATR.
+/ Если перед новой строкой ATR не прогрет, восстановить прогрев можно
+/ из последних 13 диапазонов. При разрыве первый NULL обрывает рекурсию.
+.swing.atrNext:{[sc;t;cal;seed]
+  n:count seed;
+  timed:(sc=`d1)&0<count cal;
+  if[0=n;:$[timed;.base.atrOn[14;sc;t;cal];.base.atr[14;t]]];
+  x:$[timed;.base.validRange[.base.grid[sc;.base.position[t;cal]];t];.base.range t];
+  if[null last seed;
+    pre:13&n;
+    :seed,pre _ .base.wild[14;(n-pre) _ x]];
+  x:n _ x;
+  b:(null x)?1b;
+  a:1 _ (1f%14) ema (last seed),b#x;
+  if[b<count x;a,:.base.wild[14;b _ x]];
+  seed,a
+  };
+
+/ Для новой части проверяем только впервые подтверждаемые экстремумы.
+/ Отсутствие календаря сохраняет исходное правило последовательности.
+.swing.block:{[sc;t;cal;seed]
+  k:$[sc=`h4;2;3];
+  n:count seed`atr;
+  b:0|n-2*k;
+  h:b+.swing.confirmed[k;"f"$b _ t`high];
+  l:b+.swing.confirmed[k;neg "f"$b _ t`low];
+  atr:.swing.atrNext[sc;t;cal;seed`atr];
+  z:.swing.cover[`k`hi`lo`atr!(k;h;l;atr);t;cal];
+  z[`hi]:(seed`hi),z`hi;
+  z[`lo]:(seed`lo),z`lo;
+  z
+  };
+.swing.empty:`hi`lo`atr!(0#0j;0#0j;0#0f);
+.swing.retain:{[piv;b;n]
+  edge:n-piv`k;
+  h:piv`hi;l:piv`lo;
+  h:h where (h>=b)&h<edge;
+  l:l where (l>=b)&l<edge;
+  `hi`lo`atr!(h-b;l-b;(b;n-b) sublist piv`atr)
+  };
