@@ -10,10 +10,11 @@
   };
 .ctl.none:{[] `mode`changes`jobs`net!(`unchanged;0;0#.plan.log;0)};
 .ctl.commit:{[ev;force]
-  if[(not force)&0=count ev;.meter.inc[`unchanged;1];:.ctl.none[]];
+  if[(not force)&0=count ev;.io.endInitial[];.io.release[];.meter.inc[`unchanged;1];:.ctl.none[]];
   if[not .db.busy;.db.mark 1b];
   tic:.z.p;
   z:.plan.schedule[ev;force];
+  .io.endInitial[];
   .io.release[];
   .meter.inc[`planNs;"j"$(.z.p-tic)];
   .meter.inc[`net;z`net];
@@ -29,47 +30,50 @@
   .ctl.empty upsert (r,(a`hi;a`kind;a`fields;a`labels))
   };
 .ctl.receive:{[row] .ctl.commit[.ctl.event row;0b]};
-.ctl.put:{[nm;s;t]
-  .ctl.check[];
-  .io.release[];
-  tic:.z.p;
-  r:.io.write[nm;s;t];
-  .meter.inc[`writeNs;"j"$(.z.p-tic)];
-  ans:.ctl.receive r;
-  ans[`changes]:count t;
-  ans
-  };
-/ putMany принимает только уже собранную порцию. Сначала нормализуются все группы.
-/ Конфликтующие строки одной версии не выбираются по случайному порядку.
-.ctl.pair:{[item]
-  .sch.must[(0h=type item)&3=count item;"expected (table;secid;rows)"];
-  .sch.must[all -11h=type each 2#item;"invalid group key"];
-  .sch.must[98h=type item 2;"expected unkeyed table"];
-  2#item
-  };
-.ctl.putMany:{[items]
-  .ctl.check[];
-  .io.release[];
-  .sch.must[(0h=type items)&0<count items;"expected list of groups"];
-  pairs:.ctl.pair each items;
-  gs:group pairs;
-  rows:items[;2];
-  total:sum count each rows;
-  data:();j:0;
-  do[count gs;
-    pair:(key gs)j;
-    batch:rows (value gs)j;
-    / Перед объединением нескольких таблиц проверяем исходные типы
-    / каждой, чтобы приведение в raze не скрыло ошибку поставщика.
-    if[1<count batch;.sch.validate[pair 0;] each batch];
-    data,:enlist .io.norm[pair 0;pair 1;$[1=count batch;first batch;raze batch]];
-    j+:1];
-  tic:.z.p;
+/ Группы уже образованы буфером. Все конфликты проверяются до изменения каталога.
+/ Для общей части собираются дельты всех инструментов до сдвига позиций.
+.ctl.common:{[nm;items]
+  i:.db.locate[nm;`;0Nm];
   ev:.ctl.empty;
+  steps:();j:0;
+  do[count items;
+    s:items[j;1];
+    a:items[j;2];
+    step:.hist.change[nm;i;s;0#.hist.spans;a;.io.lastKeys[nm;s]];
+    if[count step 2;
+      steps,:enlist step;
+      ev,:step 2];
+    j+:1];
+  .hist.merge[nm;i;steps];
+  ev
+  };
+.ctl.applyLive:{[items]
+  .ctl.check[];
+  .io.release[];
+  tic:.z.p;
   j:0;
-  do[count gs;
-    pair:(key gs)j;
-    ev,:.ctl.event .io.writeNorm[pair 0;pair 1;data j;()];
+  total:0j;
+  do[count items;
+    nm:items[j;0];s:items[j;1];
+    total+:count items[j;2];
+    a:.io.norm[nm;s;items[j;2]];
+    .io.preflight[nm;s;a];
+    items[j;2]:a;
+    j+:1];
+  ev:.ctl.empty;
+  g:group items[;0];
+  j:0;
+  do[count g;
+    nm:(key g)j;
+    ix:(value g)j;
+    common:(1<count ix)&not nm in .cfg.segmented;
+    if[common;ev,:.ctl.common[nm;items ix]];
+    if[not common;
+      k:0;
+      do[count ix;
+        item:items ix k;
+        ev,:.ctl.event .io.writeNorm[nm;item 1;item 2;()];
+        k+:1]];
     j+:1];
   .meter.inc[`writeNs;"j"$(.z.p-tic)];
   ans:.ctl.commit[ev;0b];
@@ -87,16 +91,17 @@
 .ctl.finish:{[]
   .ctl.check[];
   .sch.must[.ctl.history;"no history operation"];
-  .sch.must[not .hist.failed;"history page failed, cancel before retry"];
+  .sch.must[not .hist.failed;"history failed, cancel before retry"];
   .io.release[];
-  .hist.flush[];
+  .hist.preflight[];
   .ctl.applying::1b;
   .ctl.initial::not any .db.parts[`cnt]>0;
   tic:.z.p;
+  if[.ctl.initial;.io.beginInitial[]];
   ev:.hist.apply[];
   .meter.inc[`writeNs;"j"$(.z.p-tic)];
   ans:.ctl.commit[ev;0b];
-  ans[`changes]:.hist.paged+.hist.erased;
+  ans[`changes]:.hist.staged+.hist.erased;
   .ctl.initial::0b;
   .hist.reset[];
   .ctl.history::0b;
@@ -105,7 +110,7 @@
   };
 .ctl.setup:{[]
   .ctl.check[];
-  .sch.must[not .ctl.history;"complete the history operation before changing definitions"];
+  .sch.must[.buf.idle[];"close both buffers before metadata, rebuild or direct deletion"];
   1b
   };
 .ctl.contextChanged:{[s]
@@ -170,8 +175,11 @@
             touched:any lastBar[`end]>=t0]]];
       j+:1];
     if[not touched;
-      cacheEntry:.plan.lookup[s;sc];
-      if[count cacheEntry;cacheEntry[`slot]:.db.emptyCal;.plan.store[s;sc;cacheEntry]];
+      later:(0<count prevCal)&k=count prevCal;
+      if[later;later:(c[`day]k)>last prevCal`day];
+      if[not later;
+        cacheEntry:.plan.lookup[s;sc];
+        if[count cacheEntry;.plan.store[s;sc;.plan.dropSlots cacheEntry]]];
       .db.save[];
       .db.mark 0b;
       :`mode`changes`jobs`net!(`metadata;0;0#.plan.log;0)]];

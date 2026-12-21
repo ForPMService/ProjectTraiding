@@ -2,4 +2,7 @@
 \l load.q
 .db.open[];
 \l control/ipc.q
+/ Сборка разрешается только явной командой endSeries после завершения работы.
+.z.ts:{.buf.timer .z.p};
+\t 250
 -1 "KDBX_READY";

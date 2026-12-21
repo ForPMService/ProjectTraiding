@@ -1,7 +1,9 @@
 / Межтаймфреймовые зависимости для головы. В очереди только календарные
 / позиции выхода. Существование самой свечи проверяется до загрузки контекста.
 .mtf.statsHead:`projectedRows`projectedCells`coldLinks`coldM1`skippedM1`dailyPathRows`skippedByTip`reusedLinks!8#0j;
-.mtf.bump:{[k;n] d:.mtf.statsHead;d[k]+:n;.mtf.statsHead::d;1b};
+.mtf.statsHead,:`span5Rows`kept5Rows`absentTargets`incompleteMinutes`rvRejected`coldHits`noTargetSlot!7#0j;
+.mtf.bump:{.mtf.statsHead[x]+:y;1b};
+.mtf.step5:0D00:05:00;
 .mtf.empty:([]sc:`symbol$();tm:();ks:());
 .mtf.add:{[a;sc;tm;ks]
   if[0=count tm;:a];
@@ -38,7 +40,13 @@
   if[0=count d;:a];
   jj:$[band;distinct raze ix+\:til 20;ix];
   lo:c[`stop]min ix;
-  k:where (d at)>=lo;
+  / За правой границей последнего изменённого старшего интервала
+  / младшие свечи уже ссылаются на другую позицию.
+  start:(d at) binr lo;
+  nxt:1+max jj;
+  end:$[nxt<count c;(d at) binr c[`stop]nxt;count d];
+  if[end<=start;:a];
+  k:start+til end-start;
   j:c[`stop] bin (d at)k;
   .mtf.add[a;to;d[`begin]k where j in jj;ks]};
 / Пересечения календарных M5 с H1, H4 и D1. Собственная M5 при
@@ -46,6 +54,28 @@
 .mtf.contain:{[c;f]
   j:c[`begin]bin f`begin;
   distinct j where (j>=0)&((c`stop)[j]>=f`stop)&(c`day)[j]=f`day};
+/ Вклад вариации дня в HAR заканчивается через 21 следующую D1.
+/ В сезонной VR до этого надо учесть 20 следующих вхождений заданного
+/ пятиминутного слота, в том числе через разрывы торгового расписания.
+.mtf.laterPath:{[a;cs;f;j]
+  c:cs`d1;
+  n:count c;
+  if[(count j)=n-min j;:a];
+  own:(distinct raze j+\:til 22) except j;
+  own:own where own<n;
+  a:.mtf.add[a;`d1;c[`begin]own;5 _ .mtf.pathCols];
+  if[n=(count j)+(count own)+min j;:a];
+  / Закрытие M5 входит и в следующую доходность непрерывного сегмента.
+  cal:cs`m5;
+  id:cal[`begin]?f`begin;
+  k:1+id;
+  ok:(f[`stop]=cal[`begin]k)&(f[`day]=cal[`day]k)&f[`session]=cal[`session]k;
+  future:.mtf.neighbors[cal;distinct id,k where ok;1];
+  days:.mtf.contain[c;cal future];
+  if[0=count days;:a];
+  extra:(distinct raze days+\:til 20) except j,own;
+  extra:extra where extra<n;
+  .mtf.add[a;`d1;c[`begin]extra;.mtf.pathCols 10 12]};
 .mtf.up:{[a;cs;f;ks]
   if[(0=count f)|0=count ks;:a];
   i:0;
@@ -64,25 +94,37 @@
           if[(sc=`d1)&`relative_daily_order_book_depth_20d in norms;
             a:.mtf.lower[a;cs;sc;later;`h1;`begin;last .mtf.bookRefs;0b]]];
         if[(sc=`d1)&any ks in .mtf.pathCols;
-          / Для VR сезонная норма каждой M5 может перейти в следующий
-          / блок из 20 D1 даже при нестандартных торговых сессиях.
-          later:(where (til count c)>min j) except j;
-          a:.mtf.add[a;sc;c[`begin]later;5 _ .mtf.pathCols]]]]];
+          a:.mtf.laterPath[a;cs;f;j]]]]];
   a};
 / Свеча изменяет собственные выходы и только перечисленные связи.
 .mtf.barJobs:{[a;cs;r]
   sc:.sch.scale r`nm;f:r`fields;
   if[sc=`m1;
     c:cs`m5;
-    j:where (c[`stop]>r`lo)&(c[`begin]<r`hi)&c[`stop]=c[`begin]+0D00:05:00;
+    start:1+c[`stop] bin r`lo;
+    end:c[`begin] binr r`hi;
+    j:start+til 0|end-start;
+    j:j where (c[`stop]j)=.mtf.step5+c[`begin]j;
     if[1=r`n;
       delta:(r`lo)-c[`begin]j;
       j:j where delta in "n"$60000000000*til 5];
-    ks:$[any f in `begin`open`high`low`close;.mtf.minutes;.mtf.volMinute];
+    ks:.mtf.minutes;
+    if[r[`kind]=`edit;
+      if[not any f in `begin`close;
+        ks:`symbol$();
+        if[`volume in f;ks,:.mtf.volMinute];
+        if[any f in `high`low;
+          ks,:.mtf.minutes 0 1 2 3 4 9 11];
+        / Минута даёт цену открытия пути только в начале пятиминутки.
+        if[(`open in f)&((1<>r`n)|any r[`lo]=c[`begin]j);
+          ks,:enlist last .mtf.minutes]]];
+    if[0=count j;.mtf.bump[`noTargetSlot;1]];
     :.mtf.add[a;`m5;c[`begin]j;ks]];
   c:cs sc;
-  j:where .mtf.between[c`begin;r];
-  if[0=count j;:a];
+  start:c[`begin]binr r`lo;
+  end:c[`begin]binr r`hi;
+  j:start+til 0|end-start;
+  if[0=count j;.mtf.bump[`noTargetSlot;1];:a];
   tm:c[`begin]j;
   fresh:r[`kind] in `add`cut`mix;
   hl:fresh|any f in `high`low;
@@ -91,8 +133,11 @@
   if[fresh&not r[`kind]=`cut;a:.mtf.add[a;sc;tm;.mtf.owned sc]];
   if[sc=`m5;
     if[not fresh;
-      if[price;a:.mtf.add[a;sc;tm;.mtf.price5,.mtf.level5]];
-      if[price|`open in f;a:.mtf.add[a;sc;tm;.mtf.minutes]];
+      if[price;
+        a:.mtf.add[a;sc;tm;(1 _ .mtf.price5),.mtf.level5];
+        a:.mtf.add[a;sc;tm;last .mtf.minutes]];
+      if[hl;a:.mtf.add[a;sc;tm;.mtf.minutes 9]];
+      if[`open in f;a:.mtf.add[a;sc;tm;.mtf.minutes 0 5 6 11]];
       if[vol;a:.mtf.add[a;sc;tm;.mtf.vRatio]]];
     if[fresh|any f in `open`close;a:.mtf.up[a;cs;c j;.mtf.pathCols]];
     :a];
@@ -123,7 +168,7 @@
     sc:.mtf.parents i;i+:1;
     c:cs sc;
     k:where .mtf.between[c`stop;r];
-    j:where .mtf.between[c`begin;r]|.mtf.between[c[`begin]-0D00:05:00;r];
+    j:where .mtf.between[c`begin;r]|.mtf.between[c[`begin]-.mtf.step5;r];
     a:.mtf.add[a;sc;c[`begin]k;.mtf.fizCols];
     a:.mtf.add[a;sc;c[`begin]j;first .mtf.fizCols];
     if[sc=`d1;
@@ -148,7 +193,11 @@
     :a];
   if[nm=$[fut;`moex_hi2_daily_futures;`moex_hi2_daily_stock];:.mtf.hiJobs[a;cs;r]];
   if[not .db.stamp in `begin`stop;:a];
-  c:cs`m5;f:c where .mtf.between[c .db.stamp;r];
+  c:cs`m5;
+  times:c .db.stamp;
+  start:times binr r`lo;
+  end:times binr r`hi;
+  f:(start;0|end-start) sublist c;
   if[0=count f;:a];
   ks:`symbol$();pub:`systime in fields;
   if[nm=`moex_order_stats_5m_stock;
@@ -190,27 +239,33 @@
   times:raze tm+/:"n"$60000000000*til 5;
   .mtf.readAt[.sch.byScale `m1;s;cs;times]};
 .mtf.atr1:{[s;tm]
-  a:.plan.minuteATR[s;tm];
-  if[count a;:a];
-  / После запуска без состояния Wilder требует точного начала ряда.
-  .mtf.bump[`coldM1;1];
-  m:.db.range[.sch.byScale `m1;s;`begin`high`low`close;0Np;1+max tm];
-  (.base.atr[14;m])m[`begin]?tm};
+  d:.mtf.links[s;`m1;tm;();enlist `atr];
+  d`atr};
 .mtf.calcMinutes:{[s;t;c;ks]
   tm:t`begin;j:c[`begin]?tm;
-  valid:(c[`stop]j)=tm+0D00:05:00;
+  valid:(c[`stop]j)=tm+.mtf.step5;
   onlyVol:all ks in .mtf.volMinute;
   fs:$[onlyVol;`begin`volume;`begin`open`high`low`close`volume];
   m:.mtf.minuteBars[s;tm;fs];
   ix:m[`begin]?/:tm+/:"n"$60000000000*til 5;
   full:valid&0=sum (count m)=ix;
+  .mtf.bump[`incompleteMinutes;sum not full];
   if[onlyVol;:ks#.mtf.volumeShares[m;ix;full]];
+  if[not any full;
+    z:.mtf.blank[ks;count t];
+    if[`missing_minute_count in ks;z[`missing_minute_count]:.mtf.ok[valid;sum (count m)=ix]];
+    :z];
   a:(count t)#0n;
-  if[any full;
+  if[any ks in 5#.mtf.minutes;
     at:where full;
-    a[at]:.mtf.atr1[s;tm[at]+0D00:04:00];
-    prevTimes:c[`begin] (.mtf.neighbors[c;j at;-1] except j);
-    if[count prevTimes;
+    a[at]:.mtf.atr1[s;tm[at]+0D00:04:00]];
+  / Только относительная вариация требует двадцати предыдущих окон.
+  / Для несогласованного OHLC её результат уже известен и равен NULL.
+  if[(last .mtf.minutes) in ks;
+    ok:full&.mtf.consistent[t;m;ix];
+    .mtf.bump[`rvRejected;sum full&not ok];
+    prevTimes:c[`begin] (.mtf.neighbors[c;j where ok;-1] except j);
+    if[(0<count prevTimes)&20<(count prevTimes)+count t;
       hist:.mtf.readAt[.sch.byScale `m5;s;`begin`open`high`low`close;prevTimes];
       if[count hist;
         t:(.sch.project[t;cols hist]),hist;
@@ -234,10 +289,62 @@
   gs:value group .base.classes c ix;
   z:.base.slotRatio[v;dn;gs;sc=`m5];
   z ix?ii};
+.mtf.clearWork:{[]
+  .mtf.dayWork::();
+  .mtf.workRows::.mtf.empty;
+  .mtf.workCal::(`symbol$())!();
+  .mtf.cached::(`symbol$())!();
+  1b};
+.mtf.dayWork:();
+.mtf.workRows:.mtf.empty;
+.mtf.workCal:(`symbol$())!();
+.mtf.cached:(`symbol$())!();
+/ При первом промахе собрать нужные именно этому масштабу метки и семейства
+/ всей порции. До её окончания храним только проекцию, без ценового префикса.
+.mtf.requests:{[s;sc;c;tm;want]
+  z:.mtf.workRows;
+  hot:.plan.lookupHot[s;sc];
+  i:0;
+  do[count z;
+    r:z i;i+:1;
+    if[(sc=`m1)&(r[`sc]=`m5)&any r[`ks] in 5#.mtf.minutes;
+      mm:r[`tm]+0D00:04:00;
+      if[count hot;mm:mm except hot[`t;`begin]];
+      tm,:mm];
+    if[(sc<>`m1)&(.mtf.targets?r`sc)<=.mtf.targets?sc;
+      bf:.mtf.needBase[r`sc;sc;r`ks];
+      if[count bf;
+        times:r`tm;
+        if[sc<>r`sc;
+          cc:.mtf.workCal r`sc;
+          end:cc[`stop]cc[`begin]?times;
+          if[not `volume in bf;times:0#times];
+          if[`price in bf;times,:end];
+          times:c[`begin]c[`stop]bin times];
+        times:times where not null times;
+        if[count hot;times:times except hot[`t;`begin]];
+        if[count times;tm,:times;want:want union bf]]]];
+  (asc distinct tm;want)};
 .mtf.coldLinks:{[s;sc;tm;c;want]
-  .mtf.bump[`coldLinks;1];
   if[all want in enlist `volume;
     :(enlist `relative_volume_at_time_20d)!enlist .mtf.volumeLink[s;sc;tm;c]];
+  if[0=count .mtf.workRows;:.mtf.fromStart[s;sc;tm;c;want]];
+  if[sc in key .mtf.cached;
+    a:.mtf.cached sc;
+    if[all tm in a 0;
+      .mtf.bump[`coldHits;1];
+      :.mtf.pick[a 1;(a 0)?tm]]];
+  req:.mtf.requests[s;sc;c;tm;want];
+  allTm:first req;
+  d:.mtf.fromStart[s;sc;allTm;c;last req];
+  .mtf.cached[sc]:(allTm;d);
+  .mtf.pick[d;allTm?tm]};
+.mtf.fromStart:{[s;sc;tm;c;want]
+  if[sc=`m1;
+    .mtf.bump[`coldM1;1];
+    m:.db.range[.sch.byScale `m1;s;`begin`high`low`close;0Np;1+max tm];
+    :(enlist `atr)!enlist (.base.atr[14;m])m[`begin]?tm];
+  .mtf.bump[`coldLinks;1];
   fs:`begin`high`low`close;
   if[`volume in want;fs,:enlist `volume];
   t:.db.range[.sch.byScale sc;s;fs;0Np;1+max tm];
@@ -258,7 +365,7 @@
 / Сглаживание для непокрытых дат начинается от начала ряда.
 .mtf.links:{[s;sc;tm;c;want]
   if[(0=count tm)|0=count want;:()];
-  a:.plan.lookup[s;sc];
+  a:.plan.lookupHot[s;sc];
   if[0=count a;:.mtf.coldLinks[s;sc;tm;c;want]];
   ts:a[`t;`begin];ix:ts?tm;
   miss:where ix=count ts;
@@ -267,7 +374,7 @@
   if[0=count miss;:.mtf.pick[a`links;ix]];
   d:.mtf.coldLinks[s;sc;tm miss;c;want];
   ks:key d;z:.mtf.pick[ks#a`links;ix];
-  ks!{[i;v;w] v[i]:w;v}[miss;;]'[z ks;d ks]};
+  ks!{y[x]:z;y}[miss;;]'[z ks;d ks]};
 / Согласование биржевых рядов с выбранными слотами календаря M5.
 .mtf.tradeName:{[fut] $[fut;`moex_trade_stats_5m_futures;`moex_trade_stats_5m_stock]};
 .mtf.readFeed:{[s;nm;fs;tm]
@@ -276,15 +383,22 @@
 .mtf.headStats:{[s;sc;t;c;data;ks;atr]
   g:data`g;tm:data`tm;fut:data`fut;
   z:(`symbol$())!();
-  if[(any ks in .mtf.tradeCols)|fut&any ks in .mtf.oiCols;
-    fs:`vol_b`vol_s`trades`pr_vwap`systime;
-    if[fut&any ks in .mtf.oiCols;fs,:`oi_open`oi_close];
+  trade:ks inter .mtf.tradeCols;
+  oi:fut&any ks in .mtf.oiCols;
+  if[(0<count trade)|oi;
+    / Для ссылки младшего масштаба нужны только дисбаланс и время.
+    / Открытый интерес и VWAP подключаются своими семействами.
+    imbalance:trade~enlist `trade_volume_imbalance;
+    fs:`vol_b`vol_s`systime;
+    if[(not imbalance)&0<count trade;fs,:`trades`pr_vwap];
+    if[oi;fs,:`oi_open`oi_close];
     tr:.mtf.readFeed[s;.mtf.tradeName fut;fs;tm];
-    if[any ks in .mtf.tradeCols;
-      z:z,.mtf.trade[sc;t;c;g;tr;atr]];
-    if[fut&any ks in .mtf.oiCols;
-      z:z,.mtf.oi[sc;t;c;g;tr];
-      if[not `pubTrade in key z;z[`pubTrade]:.mtf.rev[tr`systime;g]]]];
+    if[0<count trade;
+      $[imbalance;
+        z[`trade_volume_imbalance]:.mtf.ratioGroup[tr`vol_b;tr`vol_s;g];
+        z:z,.mtf.trade[sc;t;c;g;tr;atr]]];
+    if[oi;z:z,.mtf.oi[sc;t;c;g;tr]];
+    if[not `pubTrade in key z;z[`pubTrade]:.mtf.rev[tr`systime;g]]];
   if[any ks in .mtf.bookCols;
     ob:$[fut;`moex_ob_stats_5m_futures;`moex_ob_stats_5m_stock];
     fs:$[fut;`spread_l1`vol_b_l1`vol_s_l1`vol_b_l10`vol_s_l10`systime;`spread_bbo`imbalance_vol_bbo`vol_b`vol_s`systime];
@@ -316,11 +430,27 @@
   .mtf.bump[`dailyPathRows;count f];
   p:.mtf.headPath[s;`d1;u;c;g;f];
   .mtf.pick[p;u[`begin]?t`begin]};
+.mtf.select5:{[d;c;f]
+  if[(0=count d)|0=count f;:0#f];
+  a:f[`begin] binr d`begin;
+  b:1+f[`stop] bin c[`stop]c[`begin]?d`begin;
+  n:0|b-a;
+  size:sum n;
+  .mtf.bump[`span5Rows;0|(last b)-first a];
+  .mtf.bump[`kept5Rows;size];
+  if[0=size;:0#f];
+  if[size=(last b)-first a;:(first a;size) sublist f];
+  shift:a-(0,-1 _ sums n);
+  f (til size)+raze n#'shift};
 .mtf.headAgg:{[s;sc;t;cs;ks;atr]
   c:cs sc;f:cs`m5;
   isPath:any ks in .mtf.pathCols;
   if[(sc=`d1)&isPath;
     z:.mtf.headAgg[s;sc;t;cs;ks except .mtf.pathCols;atr];
+    if[count .mtf.dayWork;
+      path:.mtf.dayWork 1;
+      if[0=count path;:z];
+      :z,.mtf.pick[path;(.mtf.dayWork 0)?t`begin]];
     :z,.mtf.dailyPath[s;t;c;f]];
   asset:.db.asset s;
   stats:(asset[`market] in `stock`futures)&.db.stamp in `begin`stop;
@@ -334,7 +464,9 @@
     j:t[`begin]?d`begin;
     d[`close]:$[`close in cols t;t[`close]j;count[d]#0n];
     atr:atr j];
-  f:f where (f[`begin]>=first ids)&f[`stop]<=c[`stop]last pos;
+  / Оставляем только слоты M5 реально запрошенных родительских свечей.
+  / Одна проекция по всем ключам позволяет открыть каждую часть за один проход.
+  f:.mtf.select5[d;c;f];
   if[0=count f;:(`symbol$())!()];
   gi:.mtf.groups[d;c;f];g:gi 1;
   if[0=count g;:(`symbol$())!()];
@@ -357,7 +489,7 @@
   hi:1+c[`stop]c[`begin]?last t`begin;
   if[(mk=`futures)&(not null asset`underlying)&any ks in .mtf.fizCols;
     fs:`secid`source_time`clgroup`sess_id`seqnum`pos`pos_long`pos_short`trade_session_date`systime;
-    oi:.db.range[`moex_futoi_5m;asset`underlying;fs;lo-0D00:05:00;hi];
+    oi:.db.range[`moex_futoi_5m;asset`underlying;fs;lo-.mtf.step5;hi];
     z:z,.mtf.fiz[sc;t;c;oi;asset]];
   if[(sc=`d1)&any ks in .mtf.hhiCols;
     keyHI:$[mk=`futures;`moex_hi2_daily_futures;`moex_hi2_daily_stock];
@@ -424,8 +556,9 @@
       lev:((sc=`m5)&any ks in .mtf.levelBy p)|((sc=`h4)&any ks in .mtf.level4);
       if[lev&0<count cal;
         j:cal[`stop]bin b;
-        lo:cal[`begin]0|(min j)-19;
-        bands[p]:.db.range[.sch.byScale p;s;`begin`high`low;lo;1+last b]]]];
+        if[19<=max j;
+          lo:cal[`begin]0|(min j)-19;
+          bands[p]:.db.range[.sch.byScale p;s;`begin`high`low;lo;1+last b]]]]];
   `bars`bands`base`flows`cals`want`stamp!(bars;bands;base;flows;cs;ks;.db.stamp)};
 .mtf.head5:{[s;t;cs;ks]
   c:cs`m5;tm:t`begin;
@@ -454,6 +587,7 @@
   if[(sc=`m5)&any ks in (.mtf.minutes except .mtf.volMinute),.mtf.level5;fs,:`open`high`low`close];
   if[`close_distance_from_trade_vwap_atr in ks;fs,:enlist `close];
   t:.mtf.readAt[.sch.byScale sc;s;fs;tm];
+  .mtf.bump[`absentTargets;(count tm)-count t];
   if[0=count t;:0];
   if[sc=`m5;z:.mtf.head5[s;t;cs;ks]];
   if[sc<>`m5;
@@ -481,12 +615,36 @@
   if[(1=count rows)|1=count tm;:.mtf.emit[s;sc;cs;tm;distinct raze rows`ks]];
   mask:flip {[u;v] u in v}[tm;] each rows`tm;
   gs:group mask;
+  / Несколько групп D1 с разными наборами полей используют один
+  / непрерывный путь M5. Отдельно по группам проецируем только выход.
+  if[(sc=`d1)&1<count gs;
+    paths:where {any x in .mtf.pathCols} each rows`ks;
+    if[count paths;
+      wanted:asc distinct raze rows[`tm]paths;
+      d:.mtf.readAt[.sch.byScale sc;s;enlist `begin;wanted];
+      if[count d;.mtf.dayWork::(d`begin;.mtf.dailyPath[s;d;cs`d1;cs`m5])]]];
   j:0;n:0;
   do[count gs;
     ids:(value gs)j;j+:1;
     ks:distinct raze (rows`ks)where mask first ids;
     n+: .mtf.emit[s;sc;cs;tm ids;ks]];
+  .mtf.dayWork::();
   n};
+.mtf.followMinute:{[s;a;c]
+  z:a where `m5=a`sc;
+  if[0=count z;:a];
+  field:last .mtf.minutes;
+  ix:where {x in y}[field;] each z`ks;
+  if[0=count ix;:a];
+  tm:asc distinct raze z[`tm]ix;
+  tip:.db.lastTime[.sch.byScale `m5;s];
+  if[(null tip)|tip<=first tm;:a];
+  tm:tm where tm<=tip;
+  j:c[`begin]?tm;
+  if[(count j)=1+(c[`begin]bin tip)-first j;:a];
+  k:.mtf.neighbors[c;j;1];
+  out:(c[`begin]k) except tm;
+  .mtf.add[a;`m5;out where out<=tip;enlist field]};
 .mtf.plan:{[s;ev]
   if[any ev[`kind] in `calendar`context;:0b];
   ev:ev where .mtf.relevant each ev;
@@ -495,7 +653,7 @@
   if[one;
     nm:.sch.byScale `m5;
     tip:.db.lastTime[nm;s];
-    start:1+(min ev`lo)-0D00:05:00;
+    start:1+(min ev`lo)-.mtf.step5;
     if[(null tip)|tip<start;
       .mtf.bump[`skippedByTip;count ev];
       .mtf.bump[`skippedM1;count ev];:1b];
@@ -503,16 +661,26 @@
       m5:.db.range[nm;s;enlist `begin;start;max ev`hi];
       if[0=count m5;.mtf.bump[`skippedM1;count ev];:1b]]];
   scs:$[one;enlist `m5;.mtf.targets];
+  / Исправление объёма M5 или H1 затрагивает только отношение объёмов.
+  if[(not one)&(all ev[`nm]in .sch.byScale `m1`m5`h1)&all ev[`kind]=`edit;
+    fields:distinct raze ev`fields;
+    if[not any fields in `begin`open`close`high`low;scs:`m5`h1]];
   cs:scs!.db.calendar[s;]each scs;
   asset:.db.asset s;
   a:.mtf.empty;i:0;
   do[count ev;
     r:ev i;i+:1;
     a:$[r[`nm]in .sch.candles;.mtf.barJobs[a;cs;r];.mtf.feedJobs[a;cs;r;asset]]];
+  / Поздняя минута влияет также на сезонную норму последующих M5.
+  / Правого контекста у текущей последней пятиминутки нет.
+  a:.mtf.followMinute[s;a;cs`m5];
   targets:distinct a`sc;
+  .mtf.workRows::a;
+  .mtf.workCal::cs;
   i:0;
   do[count targets;
     sc:targets i;i+:1;
     rows:a where sc=a`sc;
     .mtf.emitGroups[s;sc;cs;rows]];
+  .mtf.clearWork[];
   1b};

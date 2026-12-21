@@ -3,7 +3,9 @@
 / Внешняя строка инструмента никогда не становится путём файловой системы.
 / Один файловый символ на путь, без предварительного символа без двоеточия.
 .db.root:`$(":",.cfg.root);
-.db.file:{[p] `$(":",.cfg.root,"/",p)};
+/ Считаем построения путей, а не число уникальных символов процесса.
+.db.servicePaths:0j;
+.db.file:{[p] .db.servicePaths+:1;`$(":",.cfg.root,"/",p)};
 .db.catalogFile:.db.file "catalog";
 .db.busyFile:.db.file "unfinished";
 .db.revisionFile:.db.file "revision";
@@ -11,7 +13,7 @@
 .db.symFile:.db.file "sym";
 .db.templatesFile:.db.file "templates";
 .db.cacheStats:{[]
-  `tipHit`tipMiss`colGet`calendarGet`metadataGet`pathHit`pathMiss`calendarHit!(.db.tipHit;.db.tipMiss;.db.colGet;.db.calendarGet;.db.metadataGet;.db.pathHit;.db.pathMiss;.db.calendarHit)
+  `tipHit`tipMiss`colGet`calendarGet`metadataGet`pathHit`pathMiss`calendarHit`servicePaths`partPaths`orderPaths!(.db.tipHit;.db.tipMiss;.db.colGet;.db.calendarGet;.db.metadataGet;.db.pathHit;.db.pathMiss;.db.calendarHit;.db.servicePaths;.db.partPaths;.db.orderPaths)
   };
 .db.metadataGet:0j;
 .db.readMeta:{[file] .db.metadataGet+:1;get file};
@@ -23,13 +25,14 @@
   .db.prefixes i
   };
 .db.partFile:{[i]
-  if[null .db.partFiles i;.db.partFiles[i]:`$-1 _ .db.prefix i];
+  if[null .db.partFiles i;.db.partPaths+:1;.db.partFiles[i]:`$-1 _ .db.prefix i];
   .db.partFiles i
   };
 .db.partDir:{[i]
-  if[null .db.partDirs i;.db.partDirs[i]:`$.db.prefix i];
+  if[null .db.partDirs i;.db.partPaths+:1;.db.partDirs[i]:`$.db.prefix i];
   .db.partDirs i
   };
+.db.orderFile:{[i] .db.orderPaths+:1;`$(.db.prefix[i],".d")};
 .db.col:{[i;f]
   hot:0<count .db.hot i;
   if[hot;
@@ -130,10 +133,23 @@
     g:group .sch.project[.db.parts live;`nm`sid];
     .db.startHot each live last each value g];
   .db.tipHit::0j;.db.tipMiss::0j;.db.colGet::0j;.db.calendarGet::0j;
+  .db.partPaths::0j;.db.orderPaths::0j;
   .db.pathHit::0j;.db.pathMiss::0j;.db.calendarHit::0j;
   1b
   };
-.db.resetParts[];
+/ Состояние пустого каталога при загрузке модуля. При открытии его собирает resetParts.
+.db.calSec:`;
+.db.calCache:(`symbol$())!();
+.db.rowIndex:(`symbol$())!();
+.db.times:.sch.names!.db.emptyTimes each .sch.names;
+.db.byTable:.sch.names!.db.indexTable each .sch.names;
+.db.prefixes:();
+.db.partFiles:`symbol$();
+.db.partDirs:`symbol$();
+.db.hot:();
+.db.tipHit:0j;.db.tipMiss:0j;.db.colGet:0j;.db.calendarGet:0j;
+.db.partPaths:0j;.db.orderPaths:0j;
+.db.pathHit:0j;.db.pathMiss:0j;.db.calendarHit:0j;
 .db.series:{[nm;s]
   m:.db.byTable[nm;1];
   $[s in key m;m s;`long$()]
@@ -235,13 +251,24 @@
   if[nm in key .db.rowIndex;.db.rowIndex::(enlist nm) _ .db.rowIndex];
   1b
   };
-.db.extend:{[nm;s;n;size]
+/ Один блок общей части может содержать несколько инструментов.
+/ Продлеваем существующий индекс и запоминаем последнюю метку каждого ряда.
+.db.extend:{[nm;add;n]
   w:.db.rowIndex;
-  if[nm in key w;
-    g:first w nm;
-    g[s]:(g s),n+til size;
-    w[nm]:enlist g;
-    .db.rowIndex::w];
+  ready:nm in key w;
+  simple:2=count .sch.defs[nm]`k;
+  if[not (ready|simple);:1b];
+  if[ready;idx:first w nm];
+  if[simple;ts:add .sch.defs[nm]`clock];
+  groups:group add`secid;
+  j:0;
+  do[count groups;
+    s:(key groups)j;
+    at:(value groups)j;
+    if[ready;idx[s]:(idx s),n+at];
+    if[simple;.db.setTip[nm;s;ts last at]];
+    j+:1];
+  if[ready;w[nm]:enlist idx;.db.rowIndex::w];
   1b
   };
 / У числовых рядов сначала отсекаем части и находим границы двоичным поиском.

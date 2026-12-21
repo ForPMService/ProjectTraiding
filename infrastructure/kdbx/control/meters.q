@@ -1,14 +1,13 @@
 / Накопительные счётчики процесса. Снимки не сбрасываются между вызовами.
-.meter.names:`globalClear`withoutJobs`crossFallback`unchanged`paged`stageBlocks`stageRows`net`writeNs`planNs`stageNs`baseHeadNs`mtfHeadNs`shapesHeadNs`fullInstrumentNs;
+.meter.names:`globalClear`withoutJobs`crossFallback`unchanged`stagedRows`stageBlocks`stageRows`net`writeNs`planNs`stageNs`baseHeadNs`mtfHeadNs`shapesHeadNs`fullInstrumentNs;
 .meter.counts:.meter.names!((count .meter.names)#0j);
-.meter.inc:{[k;n] .meter.counts[k]+:n;1b};
+.meter.inc:{.meter.counts[x]+:y;1b};
 .meter.calls:([]sc:`symbol$();grp:`symbol$();calls:`long$();rows:`long$();positions:`long$();changed:`long$();publishNs:`long$());
 .meter.job:{[sc;grp;n;nc;written;ns]
   t:.meter.calls;
   j:where (sc=t`sc)&grp=t`grp;
   if[0=count j;t:t upsert (sc;grp;0j;0j;0j;0j;0j);j:enlist (count t)-1];
-  i:first j;
-  t[i;`calls`rows`positions`changed`publishNs]+:1,n,(n*nc),written,ns;
+  t[first j;`calls`rows`positions`changed`publishNs]+:1,n,(n*nc),written,ns;
   .meter.calls::t;
   1b
   };
@@ -18,6 +17,7 @@
   };
 .meter.read:{[]
   r:.meter.table[`all;`controller;.meter.counts],.meter.table[`all;`storage;.io.stats[]];
+  r,:.meter.table[`all;`controller;(enlist `directStageRows)!enlist .hist.directRows];
   r,:.meter.table[`all;`shapes;.plan.shapeStats];
   r,:.meter.table[`all;`base;.plan.baseStats];
   r,:.meter.table[`all;`mtf;.mtf.statsHead];

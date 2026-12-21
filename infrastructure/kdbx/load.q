@@ -25,6 +25,8 @@ if[(enlist "1")~getenv `KDBX_VERIFY;-1 "KDBX_LOAD plan/execute.q"];
 if[(enlist "1")~getenv `KDBX_VERIFY;-1 "KDBX_LOAD control/events.q"];
 \l control/events.q
 \l control/history.q
+\l control/buffers.q
+\l control/maintenance.q
 \l control/diagnostics.q
 if[(enlist "1")~getenv `KDBX_VERIFY;-1 "KDBX_LOAD api.q"];
 \l api.q

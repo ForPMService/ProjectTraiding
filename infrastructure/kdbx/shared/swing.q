@@ -10,7 +10,7 @@
   rightMax:reverse k mmax reverse v;
   full:w=w msum not null v;
   p where full[p+k]&(v[p]>=leftMax[p-1])&(v[p]>rightMax[p+1])
-  }
+  };
 
 .swing.run:{[scale;t]
   if[not scale in `h4`d1;'"swing.scale"];
@@ -18,7 +18,7 @@
   hi:.swing.confirmed[k;"f"$t`high];
   lo:.swing.confirmed[k;neg "f"$t`low];
   `k`hi`lo`atr!(k;hi;lo;.base.atr[14;t])
-  }
+  };
 
 / Проверка непрерывности именно окна пивота. Одинакова для обоих графов.
 / Без внешнего календаря опираемся на последовательность полученных свечей.
@@ -35,7 +35,7 @@
   piv[`lo]:lo where (lo-k)>=firstIx[lo+k];
   piv[`blockStart]:firstIx;
   piv
-  }
+  };
 
 / У предварительной точки левое окно полное. Справа используем только
 / доступные цены до i включительно. На один вызов не более k кандидатов.
@@ -48,7 +48,7 @@
       if[(seg[k]>=max k#seg)&(seg[k]>max (1+k)_seg);out,:j]];
     j+:1];
   out
-  }
+  };
 
 .swing.live:{[piv;t;i]
   k:piv`k;
@@ -59,7 +59,7 @@
     hi:hi where hi>=a;
     lo:lo where lo>=a];
   `hi`lo!(hi;lo)
-  }
+  };
 
 / На голове обе ветви используют одну проверку опор и один ATR.
 / Если перед новой строкой ATR не прогрет, восстановить прогрев можно

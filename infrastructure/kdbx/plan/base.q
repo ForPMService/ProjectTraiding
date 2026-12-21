@@ -6,7 +6,7 @@
 .plan.tailSize:`m1`m5`h1`h4`d1!21 151 26 113 366;
 / Контейнеры двух уровней остаются списками даже при совпадающем наборе ключей.
 / Иначе q автоматически превращает список словарей в таблицу.
-.plan.baseStats:`coldRows`warmRows`windowRows`activityRows`slotDays`slotRows`seedDays`directRows!8#0j;
+.plan.baseStats:`coldRows`warmRows`windowRows`activityRows`slotDays`slotRows`seedDays`directRows`slotReused`linksKept!10#0j;
 .plan.lookup:{[s;sc]
   if[not sc in key .plan.cache;:.plan.none];
   a:.plan.cache[sc;1];
@@ -25,8 +25,23 @@
   .plan.cache::a;
   1b
   };
+/ На время одного расчёта инструмента сохраняем длинные связи для MTF.
+/ Временные связи содержат только метки и значения до округления.
+/ Исходные ценовые столбцы после расчёта не удерживаются.
+.plan.linkSec:`;
+.plan.freshLinks:(`symbol$())!();
+.plan.beginLinks:{[s]
+  .plan.linkSec::s;
+  .plan.freshLinks::.plan.none;
+  1b
+  };
+.plan.endLinks:{[] .plan.beginLinks `};
+.plan.lookupHot:{[s;sc]
+  if[(s=.plan.linkSec)&sc in key .plan.freshLinks;:.plan.freshLinks[sc;1]];
+  .plan.lookup[s;sc]
+  };
 .plan.tailLinks:{[s;sc;tm]
-  a:.plan.lookup[s;sc];
+  a:.plan.lookupHot[s;sc];
   if[0=count a;:()];
   ts:a[`t;`begin];
   i:ts?tm;
@@ -72,7 +87,12 @@
   state[`at]:(z`at)i;
   state[`days]:$[sc=`m5;(z`days)i;`date$()];
   state[`rv]:{[i;x] x i}[i;] each z`rv;
-  state[`slot]:slot;
+  state[`slot]:first slot;
+  state[`roll]:last slot;
+  if[(s=.plan.linkSec)&n<count t;
+    tmp:`t`links!(.sch.project[t;enlist `begin];.plan.links[sc;first result;result 1]);
+    .plan.freshLinks[sc]:(sc;tmp);
+    .plan.baseStats[`linksKept]+:count t];
   .plan.store[s;sc;state]
   };
 .plan.withLinks:{[s;sc;t;cal;asset]
@@ -141,9 +161,23 @@
       prevIx[j]:prev j;
       k+:1];
     d[`prevIx]:prevIx];
-  d
+  / Календарные позиции 20 завершённых дней. Для M1 сохраняем только
+  / объёмы, для M5 дополнительно обороты. Текущий день ещё меняется.
+  histState:.plan.none;
+  if[sc in `m1`m5;
+    left:.plan.slotStart[sc;cal;last days];
+    j:left+til (first ix)-left;
+    histState:`offset`stop`vol!(offset+left;offset+first ix;v j);
+    if[sc=`m5;histState[`cash]:(hist`value)b j]];
+  (d;histState)
   };
-.plan.byDay:{[sc;fresh;day]
+.plan.dropSlots:{[state]
+  state[`slot]:.db.emptyCal;
+  state[`roll]:.plan.none;
+  state
+  };
+.plan.byDay:{[sc;fresh;slots]
+  day:first slots;
   i:(day`begin)?fresh`begin;
   rv:.base.ratio[fresh`volume;(day`vmed)i];
   cash:cum:(count fresh)#0n;
@@ -151,20 +185,24 @@
   if[sc=`m5;
     day[i;`vol]:fresh`volume;
     / Переписываем незакрытую свечу от суммы перед ней, без двойного учёта.
-    $[1=count i;
-      [j:first i;
-       k:day[j;`prevIx];
-       day[j;`cv]:day[j;`vol]+$[null k;0f;day[k;`cv]]];
-      day[`cv]:.base.cumulative[day`vol;day]];
+    if[1=count i;
+      j:first i;
+      k:day[j;`prevIx];
+      day[j;`cv]:day[j;`vol]+$[null k;0f;day[k;`cv]]];
+    if[1<>count i;day[`cv]:.base.cumulative[day`vol;day]];
     cum:.base.ratio[(day`cv)i;(day`cmed)i]];
-  ((day`idx)i;(day`day)i;(rv;cash;cum);day)
+  ((day`idx)i;(day`day)i;(rv;cash;cum);(day;last slots))
   };
 / Для H1, H4 и D1 пропуски в днях допустимы. Границу чтения задаёт
 / двадцатое предшествующее вхождение каждой нужной сессии, позиции и ширины.
 .plan.slotStart:{[sc;cal;day]
   if[sc in `m1`m5;
-    kn:distinct cal`day;
-    :(cal`day)?kn 0|(kn?day)-20];
+    / Дни в расписании упорядочены. Переходим через границы суток,
+    / не формируя вектор всех дат и не просматривая весь минутный ряд.
+    days:cal`day;
+    k:days binr day;
+    do[20;if[k>0;k:days binr days k-1]];
+    :k];
   k:(cal`day)?day;
   if[0=k;:0];
   codes:.base.classes cal;
@@ -173,12 +211,12 @@
   $[count ks;min {x 0|(count x)-20} each g ks;k]
   };
 / При восстановлении расчёта свечи и календарь уже загружены.
-/ Для следующих событий оставляем только позиции дня последней свечи.
+/ Вне текущего дня остаются только сопоставимые объёмы и обороты M1/M5.
 .plan.seedDay:{[sc;t;cal;at]
-  if[(sc=`d1)|(0=count cal)|0=count t;:.db.emptyCal];
-  if[null last at;:.db.emptyCal];
+  if[(sc=`d1)|(0=count cal)|0=count t;:(.db.emptyCal;.plan.none)];
+  if[null last at;:(.db.emptyCal;.plan.none)];
   day:(cal`day)last at;
-  hi:1+last where (cal`day)=day;
+  hi:1+(cal`day)bin day;
   start:.plan.slotStart[sc;hi#cal;day];
   c:(start;hi-start) sublist cal;
   lo:(t`begin)binr first c`begin;
@@ -187,32 +225,57 @@
   .plan.baseStats[`seedDays]+:1;
   .plan.daySlots[sc;c;hist;start]
   };
-.plan.newSlots:{[s;sc;fresh;cal]
-  at:.base.position[fresh;cal];
+/ Если начало нового окна уже есть в памяти, дочитываем с границы
+/ предыдущего дня. После смены календаря или среза ряда кэш сброшен.
+.plan.slotInput:{[s;sc;cs;c;start;roll;fresh]
+  kept:0;
+  if[count roll;
+    if[(start>=roll`offset)&start<roll`stop;
+      if[roll[`stop]<=start+(c`day)?last c`day;
+        kept:roll[`stop]-start]]];
+  / Все строки от границы изменения уже получены при чтении головы.
+  lo:c[kept;`begin];
+  hi:first fresh`begin;
+  hist:.sch.project[fresh;cs];
+  if[lo<hi;
+    prevRows:.db.range[.sch.byScale sc;s;cs;lo;hi];
+    .plan.baseStats[`slotRows]+:count prevRows;
+    hist:prevRows,hist];
+  .plan.baseStats[`slotDays]+:1;
+  if[0=kept;:hist];
+  .plan.baseStats[`slotReused]+:kept;
+  saved:([]begin:kept#c`begin;volume:(neg kept)#roll`vol);
+  if[sc=`m5;saved[`value]:(neg kept)#roll`cash];
+  saved,hist
+  };
+.plan.newSlots:{[s;sc;fresh;cal;roll]
+  tm:fresh`begin;
+  i:(cal`begin)binr tm;
+  at:?[tm=(cal`begin)i;i;0N];
   days:(cal`day)at;
   zero:(count fresh)#0n;
-  if[all null at;:(at;days;(zero;zero;zero);.db.emptyCal)];
+  if[all null at;:(at;days;(zero;zero;zero);(.db.emptyCal;.plan.none))];
   endDay:max days;
-  hi:1+last where (cal`day)=endDay;
+  hi:1+(cal`day)bin endDay;
   start:.plan.slotStart[sc;hi#cal;min days];
   c:(start;hi-start) sublist cal;
   cs:$[sc in `m1`h1;`begin`volume;`begin`volume`value];
-  hist:.db.range[.sch.byScale sc;s;cs;first c`begin;last c`stop];
-  .plan.baseStats[`slotDays]+:1;
-  .plan.baseStats[`slotRows]+:count hist;
-  day:.plan.daySlots[sc;c;hist;start];
-  if[all (fresh`begin) in day`begin;:.plan.byDay[sc;fresh;day]];
+  hist:.plan.slotInput[s;sc;cs;c;start;roll;fresh];
+  slots:.plan.daySlots[sc;c;hist;start];
+  if[all (fresh`begin) in slots[0;`begin];:.plan.byDay[sc;fresh;slots]];
   rv:.base.volumes[sc;hist;c;at-start];
   if[sc in `m1`h1;rv:(first rv;zero;zero)];
   if[sc in `h4`d1;rv[2]:zero];
-  (at;days;rv;day)
+  (at;days;rv;slots)
   };
 .plan.frame:{[s;sc;old;k;fresh;act]
   day:old`slot;
   cal:.db.emptyCal;
-  $[(sc<>`d1)&all (fresh`begin) in day`begin;
-    part:.plan.byDay[sc;fresh;day];
-    [cal:.db.calendar[s;sc];part:.plan.newSlots[s;sc;fresh;cal]]];
+  reuseDay:(sc<>`d1)&all (fresh`begin) in day`begin;
+  if[reuseDay;part:.plan.byDay[sc;fresh;(day;old`roll)]];
+  if[not reuseDay;
+    cal:.db.calendar[s;sc];
+    part:.plan.newSlots[s;sc;fresh;cal;old`roll]];
   at:(k#old`at),part 0;
   days:$[sc=`m5;(k#old`days),part 1;`date$()];
   rv:{[k;a;b] (k#a),b}[k;;]'[old`rv;part 2];
@@ -256,8 +319,8 @@
   cal:.db.calendar[s;sc];
   start:0Np;
   if[(sc in `m1`m5)&count cal;
-    before:distinct cal[`day] where (cal`begin)<lo;
-    if[count before;start:(cal`begin)(cal`day)?before 0|(count before)-21]];
+    i:(cal`begin)bin lo;
+    if[i>=0;start:(cal`begin).plan.slotStart[sc;cal;cal[i;`day]]]];
   t:.db.range[.sch.byScale sc;s;cs;start;0Np];
   if[0=count t;:0b];
   if[not `volume in cs;t[`volume]:(count t)#0n];
@@ -283,7 +346,7 @@
   cal:$[sc=`d1;.db.calendar[s;sc];.db.emptyCal];
   t:(k#old`t),fresh;
   z:.base.frame[sc;t;cal;.db.asset s;old`at;old`days;old`rv];
-  (z;old`slot)
+  (z;(old`slot;old`roll))
   };
 .plan.openEdit:{[s;sc;old;z;lo]
   z[`a]:old[`sm;`atr];
@@ -332,7 +395,7 @@
   if[act;
     .plan.baseStats[`activityRows]+:count z`t;
     out:.plan.activity[sc;z;fields];
-    old[`t]:z`t;old[`rv]:z`rv;old[`slot]:last a;
+    old[`t]:z`t;old[`rv]:z`rv;old[`slot]:a[1;0];old[`roll]:a[1;1];
     if[(sc in `m5`h1)&`volume in fields;old[`links;`relative_volume_at_time_20d]:first z`rv];
     .plan.store[s;sc;old];
     :.plan.emitBase[s;sc;z[`t;`begin];out;lo]];
@@ -342,7 +405,7 @@
   r:.base.calc[sc;z;sm];
   / Первая строка сохранённого окна лишена своего предыдущего закрытия.
   / Для межтаймфреймовой связи берём её готовую точную доходность.
-  if[(sc=`m5)&(k>0)&(count tm)=count z`t;
+  if[(sc=`m5)&k>0;
     r[0;`atr_normalized_log_return_1;0]:first old[`links;`atr_normalized_log_return_1]];
   .plan.capture[s;sc;z`t;z;r;last a];
   .plan.emitBase[s;sc;z[`t;`begin];first r;lo]

@@ -1,8 +1,8 @@
 / Синхронный двоичный запрос qIPC — символ команды или список (команда;аргументы...).
 / Маршруты привязаны к функциям напрямую. Присланный текст не исполняется.
-.wire.names:`status`schema`input`read`profile`calendar`begin`finish`put`page`erase`rebuild`graphs`recalculate`stamp`putMany`metrics`diagnose`confirm`cancel;
-.wire.argc:.wire.names!0 0 1 5 4 3 0 0 3 3 4 0 1 1 1 1 0 1 1 0;
-.wire.calls:.wire.names!(.api.status;.api.schema;.api.input;.api.read;.api.profile;.api.calendar;.api.begin;.api.finish;.api.put;.api.page;.api.erase;.api.rebuild;.api.graphs;.api.recalculate;.api.stamp;.api.putMany;.api.metrics;.api.diagnose;.api.confirm;.api.cancel);
+.wire.names:`status`schema`input`read`profile`calendar`begin`history`realtime`complete`confirm`endRealtime`erase`rebuild`graphs`recalculate`stamp`metrics`diagnose`cancel`buffers`advance`rejectLive`memory`maintenance`endSeries;
+.wire.argc:.wire.names!0 0 1 5 4 3 0 2 2 5 1 0 4 0 1 1 1 0 1 0 0 1 2 0 0 0;
+.wire.calls:.wire.names!(.api.status;.api.schema;.api.input;.api.read;.api.profile;.api.calendar;.api.begin;.api.history;.api.realtime;.api.complete;.api.confirm;.api.endRealtime;.api.erase;.api.rebuild;.api.graphs;.api.recalculate;.api.stamp;.api.metrics;.api.diagnose;.api.cancel;.api.buffers;.api.advance;.api.rejectLive;.maint.memory;.maint.status;.maint.request);
 / Три строки из панели KX Dashboards «Динамика v3.3» служат только идентификаторами.
 / Сравниваем целиком. Входной текст не исполняется и не передаётся оболочке.
 .mon.idHistoryNative:"{mem:.Q.w[];ipc:.z.W;([]sample_time:enlist .z.p;q_used_mib:enlist (mem`used)%1048576f;q_heap_mib:enlist (mem`heap)%1048576f;q_peak_mib:enlist (mem`peak)%1048576f;q_symw_mib:enlist (mem`symw)%1048576f;ipc_count:enlist count key ipc;ipc_queue_bytes:enlist sum value ipc)}[]";
@@ -59,7 +59,7 @@
 .mon.counts:{[]
   ([]native:enlist .mon.n 0;process:enlist .mon.n 1;ordinary:enlist .mon.n 2;rejected:enlist .mon.n 3)
   };
-.mon.hit:{[i;t] .mon.n[i]+:1;t};
+.mon.hit:{.mon.n[x]+:1;y};
 .mon.reject:{[] .mon.n[3]+:1;'"binary command expected"};
 / Три разрешённые строки панели. Никакой интерпретации кода, полученного по сети.
 / Для неизвестных форматов фиксируются только типы, размер и адрес отправителя.
@@ -200,6 +200,7 @@
 .test2.data:"/data";
 .test2.truncate:{[auth;priorRows;priorParts;writeNs]
   .ctl.setup[];
+  .maint.release[];
   .sch.must[-11h=type auth;"invalid local confirmation"];
   token:string auth;
   .sch.must[(32=count token)&all token in "0123456789abcdef";"invalid local confirmation"];
@@ -244,10 +245,10 @@
   ipc:.z.W;
   ks:`used`heap`peak`symw`syms`mmap;
   a:0^"j"$w ks;
-  b:((sum .db.parts`cnt);(sum .db.parts[`cnt]>0);.meter.counts`paged;.io.readRows;.io.changed;count key ipc;sum value ipc);
+  b:((sum .db.parts`cnt);(sum .db.parts[`cnt]>0);.buf.accepted 0;.io.readRows;.io.changed;count key ipc;sum value ipc);
   c:$[.db.opened;count get `sym;0j];
   vals:a,("j"$b),c,.mon.delivered,.mon.rx[2],("j"$.ctl.history),("j"$.db.busy);
-  names:ks,`rows`parts`paged`readRows`changed`ipcCount`queue`domain`kxNative`kxProcess`kxRows`kxErrors`history`busy;
+  names:ks,`rows`parts`historyAccepted`readRows`changed`ipcCount`queue`domain`kxNative`kxProcess`kxRows`kxErrors`history`busy;
   flip names!enlist each vals
   };
 .wire.names: .wire.names,enlist `panelLive;
@@ -277,5 +278,5 @@
   };
 .z.pg:.wire.receive;
 .z.ps:.mon.async;
-.z.ph:{[msg] '"HTTP disabled"};
-.z.pp:{[msg] '"HTTP disabled"};
+.z.ph:{'"HTTP disabled"};
+.z.pp:{'"HTTP disabled"};

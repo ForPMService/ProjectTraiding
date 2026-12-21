@@ -106,9 +106,11 @@
    k:ix j;s:dir j;j+:1;
    if[(s=0)&0<count sg;s:neg last sg];
    if[0<>s;
-     $[s=last sg;
-       [v:$[s=1;d`h;d`l];if[(s*v k)>=s*v last pts;pts[(count pts)-1]:k]];
-       [pts,:k;sg,:s]]]];
+     same:s=last sg;
+     if[same;
+       v:$[s=1;d`h;d`l];
+       if[(s*v k)>=s*v last pts;pts[(count pts)-1]:k]];
+     if[not same;pts,:k;sg,:s]]];
  (pts;sg)};
 
 / Состояние кандидата — код, координаты, маска, момент формирования, пробой,
@@ -384,15 +386,19 @@
    lead:.patterns.line[l;p;d`offset];
    if[lead[1]>0;
       e:b where b>last p;
-      $[0=count e;v[k]:.patterns.partial[d;k;v k;p];
-        [x1:first e;gap:h[x1]-.patterns.val[lead;x1+d`offset];sl:(h[x1]-l last p)%(x1-last p);
+      if[0=count e;v[k]:.patterns.partial[d;k;v k;p]];
+      if[count e;
+         x1:first e;
+         gap:h[x1]-.patterns.val[lead;x1+d`offset];
+         sl:(h[x1]-l last p)%(x1-last p);
          if[(gap>=.patterns.deviation*d`r)&sl>.patterns.ratio*lead[1];
             e:a where a>x1;
-            $[0=count e;v[k]:.patterns.partial[d;k;v k;p,x1];
-              [x2:first e;
+            if[0=count e;v[k]:.patterns.partial[d;k;v k;p,x1]];
+            if[count e;
+               x2:first e;
                if[(l[x2]<h[x1])&(abs[l[x2]-.patterns.val[lead;x2+d`offset]]<gap);
                  bd:.patterns.both[.patterns.flat h x1;lead;s];
-                 v[k]:.patterns.offer[d;k;v k;p,x1,x2;bd;neg s;0n;0]]]]]]]]];
+                 v[k]:.patterns.offer[d;k;v k;p,x1,x2;bd;neg s;0n;0]]]]]]];
  v};
 
 
@@ -481,12 +487,13 @@
       seg:.patterns.span[b;z];
       gap0:h a;gap1:l[b]&l[z];
       closed:((i-b) within .patterns.islandBars)&(gap1>h[i]|gap0)&(min l seg)>=gap1;
-      $[closed;
-         [u:d[`h;seg];w:d[`l;seg];
-          ph:last seg where u=max u;pl:last seg where w=min w;
-          v[k]:.patterns.offer[d;k;v k;a,b,z,ph,pl;();neg s;s*gap1;4]];
-         [if[((i-b)<last .patterns.islandBars)&(min l[seg,i])>gap0;
-             v[k]:.patterns.offer[d;k;v k;a,b,0N,0N,0N;();neg s;0n;3]]]]];
+      if[closed;
+         u:d[`h;seg];w:d[`l;seg];
+         ph:last seg where u=max u;pl:last seg where w=min w;
+         v[k]:.patterns.offer[d;k;v k;a,b,z,ph,pl;();neg s;s*gap1;4]];
+      if[not closed;
+         if[((i-b)<last .patterns.islandBars)&(min l[seg,i])>gap0;
+            v[k]:.patterns.offer[d;k;v k;a,b,0N,0N,0N;();neg s;0n;3]]]];
    b+:1];
  v};
 
@@ -588,7 +595,7 @@
    dn+:((hs=4)&ds=4);
    crossed+:((hs=3)&ds=4)|((hs=4)&ds=3)];
  .patterns.common!(?[good;up;0N];?[good;dn;0N];?[good;crossed;0N])};
-.patterns.run:{[scale;t;cal;asset;piv;daily]
+.patterns.run:{[scale;t;cal;piv;daily]
  if[not scale in `h4`d1;'"patterns.scale"];
  piv:.swing.cover[piv;t;cal];
  res:.patterns.series[scale;t;piv];

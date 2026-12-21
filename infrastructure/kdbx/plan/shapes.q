@@ -9,7 +9,8 @@
   .plan.dailyHead::.plan.shapeNone;
   1b
   };
-.plan.resetShapes[];
+.plan.shapeCache:`d1`h4!2#enlist .plan.shapeNone;
+.plan.dailyHead:.plan.shapeNone;
 .plan.setShape:{[s;sc;z]
   cache:.plan.shapeCache;
   c:cache sc;
@@ -124,7 +125,9 @@
 
 .plan.emptyShape:{[sc;enabled]
   t:.sch.project[.sch.raw .sch.byScale sc;.plan.shapeCols];
-  `t`sw`geo`pat`offset`enabled!(t;.swing.empty;.geo.zero;.patterns.zero sc;0;enabled)
+  / Отключённые фигуры не требуют выделения состояний их кандидатов.
+  pat:$[`patterns in enabled;.patterns.zero sc;()];
+  `t`sw`geo`pat`offset`enabled!(t;.swing.empty;.geo.zero;pat;0;enabled)
   };
 .plan.shapeSeed:{[s;sc;lo;enabled]
   if[(null lo)|not s in key .plan.shapeCache sc;:.plan.emptyShape[sc;enabled]];
@@ -176,7 +179,8 @@
     pat:.patterns.block[sc;t;piv;start;z`offset;z`pat];
     a:pat`data;
     if[sc=`d1;
-      daily:flip (`begin,.plan.statusCols)!(enlist rows`begin),a .plan.statusCols;
+      / Кэш нужен лишь для последней даты. Историю статусов читаем из столбцов.
+      daily:flip (`begin,.plan.statusCols)!(enlist -1#rows`begin),(-1#) each a .plan.statusCols;
       .plan.setDay[s;daily]];
     if[count emit;
       if[(count emit)<count rows;a:flip (flip a)emit];
@@ -232,7 +236,7 @@
   };
 .plan.shapeDelta:{[s;sc;events;on]
   if[all events[`kind]=`cut;
-    if[sc=`d1;.plan.setDay[s;()]];
+    if[(sc=`d1)&`patterns in on;.plan.setDay[s;()]];
     :.plan.setShape[s;sc;()]];
   .plan.shapeScale[s;sc;min events`lo;on]
   };

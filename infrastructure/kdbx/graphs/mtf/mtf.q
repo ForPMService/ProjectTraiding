@@ -71,7 +71,8 @@
     k+:4096];
   out};
 .mtf.rolling:{[t;c;v;mode]
-  if[0=count c;:(count t)#0n];
+  / При менее чем двадцати предыдущих наблюдениях делить ещё не на что.
+  if[((count c)<21)|(count t)<21;:(count t)#0n];
   g:value group flip `ss`nn`len!(c`session;c`slot;c[`stop]-c`begin);
   a:v (t[`begin]?c`begin);
   z:(count c)#0n;
@@ -266,8 +267,7 @@
   dose:.mtf.ok[qty>0;avg each (b>v)g];
   dst:.mtf.rat[("f"$t`close)-.mtf.rat[cash;qty];atr];
   z:`trade_volume_imbalance`buy_dominant_interval_share`close_distance_from_trade_vwap_atr`trade_volume_imbalance_change`pubTrade!(.mtf.ratioGroup[b;v;g];dose;dst;.mtf.change[s;b;v;g];.mtf.rev[ts`systime;g]);
-  k:$[s=`d1;`relative_daily_trade_count_20d;`relative_trade_count_at_time_20d];
-  z[k]:.mtf.rel[t;c;"f"$.mtf.longsum[ts`trades;g]];
+  z[$[s=`d1;`relative_daily_trade_count_20d;`relative_trade_count_at_time_20d]]:.mtf.rel[t;c;"f"$.mtf.longsum[ts`trades;g]];
   z};
 .mtf.order:{[os;g]
   a:.mtf.longsum[os`put_vol_b;g];
@@ -286,8 +286,7 @@
   if[s<>`h4;
     z[`maximum_bid_ask_spread_bps]:.mtf.ok[.mtf.done[spr;g];max each spr g];
     z[`closing_best_level_order_book_imbalance]:imb last each g];
-  k:$[s=`d1;`relative_daily_order_book_depth_20d;`relative_order_book_depth_at_time_20d];
-  z[k]:.mtf.rel[t;c;d];
+  z[$[s=`d1;`relative_daily_order_book_depth_20d;`relative_order_book_depth_at_time_20d]]:.mtf.rel[t;c;d];
   z};
 .mtf.oi:{[s;t;c;g;ts]
   a:"j"$ts[`oi_open] first each g;
@@ -522,4 +521,4 @@
   absent:where not t[`begin] in c`begin;
   if[count absent;d:(key d)!.mtf.invalidate[absent;] each value d];
   d};
-.mtf.invalidate:{[ix;x] x[ix]:0n;x};
+.mtf.invalidate:{y[x]:0n;y};

@@ -44,7 +44,15 @@
   ctx:.plan.none;
   asset:.db.asset s;
   scs:.sch.scales;
-  bars:scs!.plan.inputs[s;targets;] each scs;
+  / При выключенной публикации base минута нужна только существующей M5.
+  bars:.plan.none;
+  order:`m5`h1`h4`d1`m1;
+  j:0;
+  do[count order;
+    sc:order j;j+:1;
+    bars[sc]:$[(sc=`m1)&(not `m1 in targets)&(0=count bars`m5);
+      .sch.raw .sch.byScale sc;.plan.inputs[s;targets;sc]]];
+  / Расписание M5 требуется для статистики старших свечей и без собственных M5.
   cals:scs!.db.calendar[s;] each scs;
   b:scs!5#enlist ();
   j:0;
@@ -53,13 +61,14 @@
     t:bars sc;
     if[count t;
       emitBase:(`base in .db.enabled)&sc in targets;
-      $[emitBase;
-        [r:.plan.withLinks[s;sc;t;cals sc;asset];
-         .plan.put[s;sc;`base;t`begin;first r;bounds sc];
-         b[sc]:last r;
-         r:()];
-        if[sc<>`m1;b[sc]:.base.forLinks[sc;t;cals sc]]]];
+      if[emitBase;
+        r:.plan.withLinks[s;sc;t;cals sc;asset];
+        .plan.put[s;sc;`base;t`begin;first r;bounds sc];
+        b[sc]:last r;
+        r:()];
+      if[(not emitBase)&sc<>`m1;b[sc]:.base.forLinks[sc;t;cals sc]]];
     j+:1];
+  if[not any count each bars .mtf.targets;:1b];
   ctx:`bars`cals`extra`base`stamp!(bars;cals;.plan.marketData[s;asset];b;.db.stamp);
   if[count b`m1;ctx[`minuteFull]:b[`m1;`atr]];
   if[count b`m5;ctx[`atr5]:b[`m5;`atr]];
@@ -76,6 +85,8 @@
   / Освободить объёмные связи до обработки дневных и четырёхчасовых фигур.
   if[count shapeGroups;
     ctx:();b:();out:();t:();
+    bars:`h4`d1#bars;
+    cals:`h4`d1#cals;
     .plan.shapeInputs[s;shapeGroups;bars;cals]];
   1b
   };
@@ -88,9 +99,11 @@
   bounds:.sch.scales!5#0Np;
   targets:$[`base in enabled;.sch.scales;`symbol$()];
   shapes:`geometry`patterns inter enabled;
-  $[`mtf in enabled;.plan.crossWith[s;targets;bounds;shapes];
-    [if[count targets;.plan.baseOnly[s;;0Np] each targets];
-     if[count shapes;.plan.shapes[s;.sch.scales;bounds;enabled]]]];
+  useMtf:`mtf in enabled;
+  if[useMtf;.plan.crossWith[s;targets;bounds;shapes]];
+  if[not useMtf;
+    if[count targets;.plan.baseOnly[s;;0Np] each targets];
+    if[count shapes;.plan.shapes[s;.sch.scales;bounds;enabled]]];
   .db.endCal[];
   .meter.inc[`fullInstrumentNs;"j"$(.z.p-tic)];
   1b
@@ -101,6 +114,8 @@
 .plan.relevant:{[fs] 0<count fs except `ingest_priority`ingested_at};
 / В журнал попадает место ошибки расчёта. Ответ вызывающему сохраняет исходную ошибку.
 .plan.report:{[s;e;bt]
+  .mtf.clearWork[];
+  .plan.endLinks[];
   .db.endCal[];
   -1 "KDBX_GRAPH_ERROR ",(string s)," ",e;
   -1 .Q.sbt bt;
@@ -109,6 +124,7 @@
 .plan.head:{[s;ev;enabled] .Q.trp[.plan.runHead[s;;enabled];ev;.plan.report[s;;]]};
 .plan.runHead:{[s;ev;enabled]
   .db.beginCal s;
+  if[`mtf in enabled;.plan.beginLinks[s]];
   local:ev where s=ev`secid;
   bars:local where local[`nm] in .sch.candles;
   if[(`base in enabled)&0<count bars;
@@ -129,6 +145,7 @@
         .meter.inc[`crossFallback;1];
         .plan.cross[s;`symbol$();.sch.scales!5#0Np]]];
     .meter.inc[`mtfHeadNs;"j"$(.z.p-tic)]];
+  if[`mtf in enabled;.plan.endLinks[]];
   if[(0<count enabled inter `geometry`patterns)&any bars[`nm] in .sch.byScale `d1`h4;
     tic:.z.p;
     .plan.shapeHead[s;bars;enabled];
@@ -137,12 +154,18 @@
   1b
   };
 .plan.reset:{[groups]
+  .mtf.clearWork[];
+  .plan.endLinks[];
   if[`base in groups;.plan.cache::.plan.none];
   if[0<count groups inter `geometry`patterns;.plan.resetShapes[]];
   1b
   };
 .plan.schedule:{[events;force]
-  full:force|any events`deep;
+  / Смена приоритета старой свечи без изменения значений не требует
+  / полной инвалидизации. Число принятых ключей учитываем по всем событиям.
+  x:events;
+  if[(not .ctl.initial)&0<count x;x:x where .plan.relevant each x`fields];
+  full:force|any x`deep;
   .plan.log::0#.plan.log;
   on:.db.enabled;
   if[full;
@@ -152,8 +175,7 @@
     if[count on;.plan.all[;on] each .db.instruments[]];
     .io.endFull[]];
   if[(not full)&0<count on;
-    x:events where not events[`nm] in `moex_megaalerts_stock`moex_megaalerts_futures;
-    if[count x;x:x where .plan.relevant each x`fields];
+    x:x where not x[`nm] in `moex_megaalerts_stock`moex_megaalerts_futures;
     todo:distinct x[`secid] where x[`nm] in .sch.candles;
     if[`mtf in on;
       fu:x[`nm]=`moex_futoi_5m;
@@ -167,7 +189,7 @@
   `mode`changes`jobs`net!($[full;`full;`head];sum events`n;jobs;sum events`n)
   };
 / При переключении очищаем только поля отключаемого и пересчитываемого графов.
-.plan.switch:{[ev;off;run]
+.plan.switch:{[off;run]
   .plan.log::0#.plan.log;
   if[`base in off,run;.plan.cache::.plan.none];
   .plan.switchShapes[off;run];

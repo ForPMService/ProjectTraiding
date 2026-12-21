@@ -1,6 +1,6 @@
 / H4 и D1. Выходы вычисляются из цен и общих опор, независимо от распознавания фигур.
 / Разрешённый знаменатель для амплитуд, ширин и ATR строго положителен.
-.geo.pos:{[v] ?[v>0f;"f"$v;0n]}
+.geo.pos:{[v] ?[v>0f;"f"$v;0n]};
 
 / Регрессия по пяти последним опорам одного вида. Координаты отсчитываются
 / от последней опоры окна для устойчивости на длинной истории и дорогих активах.
@@ -25,7 +25,7 @@
   edge:p[ix];
   atNow:atLast[ix]+beta[ix]*(now-edge);
   `share`slope`value`start`edge!(share[ix];beta[ix];atNow;p[ix-4];edge)
-  }
+  };
 
 / Обе линии оцениваются на одной и той же начальной свече общей части.
 / При непересекающихся интервалах опор отношение не определено. ATR не нужен.
@@ -36,7 +36,7 @@
   da:a-now;
   wa:w+da*((u`slope)-l`slope);
   ?[(a<=b)&(w>0f);w%.geo.pos wa;0n]
-  }
+  };
 
 / События упорядочены по индексу опоры. Внутри серии одного знака
 / выбирается самая сильная опора, доступная на тот момент. Равная более
@@ -62,7 +62,7 @@
   chosen:fills ?[score=best;id;0N];
   prevGroup:starts[starts bin id]-1;
   `at`side`point`price`prior!(p;sg;p[chosen];price[chosen];prevGroup)
-  }
+  };
 
 / r0 текущая точка, r2 предыдущая однотипная, r4 первая из трёх.
 / Шея проходит через r3 и r1. Для её расчёта обязательны все пять точек.
@@ -87,7 +87,7 @@
   line:v[b]+slope*(now-pt[b]);
   neck:?[g>=0;(closePx-line)%atr;0n];
   `pair`head`shoulders`neck!(pair;head;shoulders;neck)
-  }
+  };
 
 .geo.moves:{[ev;ix;closePx]
   v:ev`price;
@@ -98,7 +98,7 @@
   raw:(ev`side)[ix]*(v[ix]-closePx);
   pull:?[null raw;0n;0f|raw]%.geo.pos size[ix];
   `pull`amp!(pull;amp)
-  }
+  };
 
 / Для пяти однотипных опор нужны шесть наблюдений (пять переходов).
 / Для плеч по обеим сторонам достаточно шести чередующихся серий.
@@ -167,8 +167,8 @@
   out[`distance_to_inverse_neckline_atr]:bottom`neck;
   out
   };
-.geo.run:{[scale;t;cal;asset;piv]
+.geo.run:{[scale;t;cal;piv]
   if[not scale in `h4`d1;'"geometry.scale"];
   piv:.swing.cover[piv;t;cal];
   .geo.block[t;piv;0;0;.geo.zero]`data
-  }
+  };
