@@ -1,8 +1,5 @@
-/ Открытие созданной базы. Инициализация и восстановление здесь не выполняются.
 \l load.q
 .db.open[];
-\l control/ipc.q
-/ Сборка разрешается только явной командой endSeries после завершения работы.
-.z.ts:{.buf.timer .z.p};
-\t 250
--1 "KDBX_READY";
+.z.ts:.write.timer;
+system "t ",string .cfg.every;
+-1 $[.cfg.compute;"KDBX_READY partial ",string[count .calc.ready],"/",string count .calc.coverage;"KDBX_READY database-only"];

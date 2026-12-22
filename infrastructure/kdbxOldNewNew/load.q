@@ -1,0 +1,16 @@
+\l settings.q
+\l schema/load.q
+\l schema/input.q
+\l storage.q
+\l buffers.q
+\l diagnostics.q
+\l write.q
+\l receive.q
+\l calc/series.q
+\l calc/base.q
+\l calc/run.q
+\l calc/mtf.q
+\l calc/geometry.q
+\l calc/pivots.q
+\l calc/minutes.q
+\l calc/refresh.q

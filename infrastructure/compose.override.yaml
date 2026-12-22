@@ -1,0 +1,7 @@
+services:
+  kdbx:
+    volumes:
+      - kdbxdata_v3:/data
+volumes:
+  kdbxdata_v3:
+    name: infrastructure_kdbxdata_v3

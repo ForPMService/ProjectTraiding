@@ -1,5 +1,5 @@
-/ Явная инициализация. Повторный запуск на непустом каталоге запрещён.
-\l load.q
-.db.create[];
+\l database/load.q
+\l database/schema/initialize.q
+.db.init[];
 -1 "KDBX_INIT_OK";
 exit 0;
